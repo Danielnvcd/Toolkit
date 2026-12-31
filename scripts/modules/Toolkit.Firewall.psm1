@@ -264,8 +264,10 @@ function Test-FirewallConnection {
         $r.Verdict = 'BLOQUEADO'; $r.Cause = 'archivo hosts (filtro web)'
     } elseif (-not $r.DnsOk) {
         $r.Verdict = 'SIN DNS';   $r.Cause = 'el nombre no resuelve: no es el firewall, revisar DNS/red'
-    } elseif ($r.TcpOpen -and $r.BlockRules.Count -eq 0) {
+    } elseif ($r.TcpOpen) {
+        # Manda la conexion real: si abre, esas reglas son de otro programa o de otro usuario.
         $r.Verdict = 'OK';        $r.Cause = 'conecta; el firewall no lo bloquea'
+        if ($r.BlockRules.Count -gt 0) { $r.Cause = 'conecta. Las reglas de bloqueo de arriba solo afectan a otro programa o a otro usuario' }
         if ($r.WebFiltered.Count -gt 0) { $r.Cause += ' (pero el navegador lo bloqueara por politica)' }
     } elseif ($r.BlockRules.Count -gt 0) {
         $r.Verdict = 'BLOQUEADO'; $r.Cause = 'regla del firewall de Windows: ' + (($r.BlockRules | ForEach-Object { $_.DisplayName }) -join '; ')

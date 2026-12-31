@@ -26,12 +26,11 @@
   },
 
   "network": {
-    "_comment": "Destinos reales del call center. Anade aqui el conmutador/PBX, el CRM o la VPN cuando tengas sus hosts: { \"label\": \"PBX\", \"host\": \"pbx.empresa.com\" } en pingTargets, y { \"label\": \"SIP TLS\", \"host\": \"pbx.empresa.com\", \"port\": 5061 } en tcpTargets. En pingTargets solo hosts que RESPONDAN a ping (login.mypurecloud.com y people.zoho.com no responden ICMP y darian 100 % de perdida); para esos usa tcpTargets/tlsTargets. Un host inexistente cuenta como CRITICO, asi que no dejes marcadores.",
+    "_comment": "Destinos reales del call center. Anade aqui el conmutador/PBX, el CRM o la VPN cuando tengas sus hosts: { \"label\": \"PBX\", \"host\": \"pbx.empresa.com\" } en pingTargets, y { \"label\": \"SIP TLS\", \"host\": \"pbx.empresa.com\", \"port\": 5061 } en tcpTargets. En pingTargets solo hosts que RESPONDAN a ping (login.mypurecloud.com, people.zoho.com y accounts.zoho.com no responden ICMP y darian 100 % de perdida); para esos usa tcpTargets/tlsTargets. Un host inexistente cuenta como CRITICO, asi que no dejes marcadores.",
     "pingTargets": [
       { "label": "Internet (Google DNS)",  "host": "8.8.8.8" },
       { "label": "Internet (Cloudflare)",  "host": "1.1.1.1" },
-      { "label": "Genesys Cloud",          "host": "api.mypurecloud.com" },
-      { "label": "Zoho",                   "host": "accounts.zoho.com" }
+      { "label": "Genesys Cloud",          "host": "api.mypurecloud.com" }
     ],
     "dnsNames": [
       "www.google.com",
