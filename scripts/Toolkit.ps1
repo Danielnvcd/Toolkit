@@ -42,7 +42,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Definition
 # ---------------------------------------------------------------------------
 #  Carga de modulos
 # ---------------------------------------------------------------------------
-foreach ($m in @('Toolkit.Core', 'Toolkit.Location', 'Toolkit.Apps', 'Toolkit.Network', 'Toolkit.Users', 'Toolkit.Support', 'Toolkit.Firewall')) {
+foreach ($m in @('Toolkit.Core', 'Toolkit.Location', 'Toolkit.Apps', 'Toolkit.Network', 'Toolkit.Users', 'Toolkit.Support', 'Toolkit.Shares', 'Toolkit.Firewall')) {
     $path = Join-Path $here "modules\$m.psm1"
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host "ERROR: falta el modulo $path" -ForegroundColor Red
@@ -307,6 +307,10 @@ function Show-SupportMenu {
         Write-Host '    K) Desactivar antivirus 30 min (se reactiva solo)'
         Write-Host '    L) Reactivar antivirus ahora'
         Write-Host ''
+        Write-Host '    --- CARPETAS COMPARTIDAS ---' -ForegroundColor Gray
+        Write-Host '    M) Ver accesos guardados     N) Olvidar contrasena de un servidor'
+        Write-Host '    O) Quien entra a este equipo P) Desconectar a todos'
+        Write-Host ''
         Write-Host '    R) Informe PDF para el ticket        T) Informe en texto plano'
         Write-Host '    0) Volver'
         Write-Host ''
@@ -335,6 +339,15 @@ function Show-SupportMenu {
                 Wait-Key
             }
             'L' { Set-DefenderRealtime -Enable | Out-Null; Wait-Key }
+            'M' { Show-SavedShareAccess; Wait-Key }
+            'N' {
+                Show-SavedShareAccess
+                $s = @((Read-Host '   Servidor(es) a olvidar, separados por coma (vacio = cancelar)') -split ',' | Where-Object { $_.Trim() })
+                if ($s.Count) { Clear-SavedShareAccess -Servers $s | Out-Null }
+                Wait-Key
+            }
+            'O' { Show-ShareServerReport; Wait-Key }
+            'P' { if ((Read-Host '   Se cerraran los archivos que tengan abiertos. Escribe SI') -eq 'SI') { Close-ShareSession | Out-Null }; Wait-Key }
             'R' { $p = Export-SupportReport -Root $Root -Tecnico $env:USERNAME; Start-Process explorer.exe "/select,`"$p`""; Wait-Key }
             'T' { $p = Export-SupportReport -Root $Root -Format Texto; Start-Process explorer.exe "/select,`"$p`""; Wait-Key }
             '0' { return }

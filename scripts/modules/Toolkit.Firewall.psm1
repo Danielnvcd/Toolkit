@@ -140,7 +140,7 @@ function Get-FirewallState {
     if ($pause) { $state.Paused = $true; $state.PauseEndsAt = $pause.EndsAt }
     if ($state.AnyDisabled -and -not $state.Paused) { $state.Issues += 'Hay perfiles con el firewall DESACTIVADO y no es una pausa del toolkit' }
 
-    try { $state.ToolkitRules = @(Get-NetFirewallRule -Group $script:RuleGroups -ErrorAction SilentlyContinue).Count } catch { }
+    try { $state.ToolkitRules = @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object { $script:RuleGroups -contains $_.Grouping }).Count } catch { }
 
     return [pscustomobject]$state
 }
@@ -352,9 +352,12 @@ function Test-AddressMatch {
 function Get-FirewallPause {
     <# Pausa activa del toolkit (tarea de reactivacion pendiente) o $null. #>
     try {
-        $t = Get-ScheduledTask -TaskPath $script:PauseTaskPath -TaskName $script:PauseTaskName -ErrorAction Stop
+        # COM y no Get-ScheduledTask: cargar ese modulo cuesta mas de 2 s.
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        $t = $svc.GetFolder($script:PauseTaskPath.TrimEnd('\')).GetTask($script:PauseTaskName)
         $ends = $null
-        try { $ends = [datetime]$t.Triggers[0].StartBoundary } catch { }
+        try { $ends = [datetime]$t.Definition.Triggers.Item(1).StartBoundary } catch { }
         return [pscustomobject]@{ EndsAt = $ends; State = "$($t.State)" }
     } catch { return $null }
 }
@@ -516,7 +519,7 @@ function Block-ProgramNetwork {
         $exists = @(Get-NetFirewallRule -Group $script:RuleGroups -Direction $d -ErrorAction SilentlyContinue |
                     Where-Object { $prog = $null; try { $prog = ($_ | Get-NetFirewallApplicationFilter).Program } catch { }; $prog -and ($prog -ieq $Path) })
         if ($exists.Count -gt 0) {
-            if (-not $exists[0].Enabled) { $exists[0] | Enable-NetFirewallRule; Write-Log "  + Regla '$display' reactivada" -Level OK; $created++ }
+            if ("$($exists[0].Enabled)" -ne 'True') { $exists[0] | Enable-NetFirewallRule; Write-Log "  + Regla '$display' reactivada" -Level OK; $created++ }
             else { Write-Log "  = Regla '$display' ya existe" -Level DEBUG }
             continue
         }
@@ -687,7 +690,7 @@ function Set-WebFilter {
 
     Write-Log '  i Chrome y Edge aplican la politica al momento (el agente ve "Bloqueado por tu organizacion"); Firefox al reiniciarse.' -Level INFO
     Write-Log '  i Apps de escritorio: se cortan al reconectar. Si alguna ya tenia la sesion abierta, cerrarla y abrirla.' -Level INFO
-    Add-Result -Module 'Firewall' -Task 'Filtro web' -Status 'CAMBIADO' -Message ("{0} dominio(s); {1}" -f $new.Count, ($cats | ForEach-Object { $_.name }) -join ', ')
+    Add-Result -Module 'Firewall' -Task 'Filtro web' -Status 'CAMBIADO' -Message ("{0} dominio(s); {1}" -f $new.Count, (@($cats | ForEach-Object { $_.name }) -join ', '))
     return $true
 }
 

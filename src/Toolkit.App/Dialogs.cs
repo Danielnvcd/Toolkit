@@ -124,7 +124,7 @@ namespace Toolkit.App
                         : Theme.ButtonKind.Secondary;
                     var b = Theme.MakeButton(buttons[i], kindBtn);
                     b.Margin = new Padding(8, 0, 0, 0);
-                    b.MinimumSize = new Size(104, 34);
+                    b.MinimumSize = new Size(104, 30);
                     b.Click += (s, e) => { Result = idx; Close(); };
                     bar.Controls.Add(b);
                     if (i == 0) first = b;

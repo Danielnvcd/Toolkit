@@ -25,6 +25,7 @@ namespace Toolkit.App
             "Toolkit.Network",
             "Toolkit.Users",
             "Toolkit.Support",
+            "Toolkit.Shares",
             "Toolkit.Firewall"
         };
 

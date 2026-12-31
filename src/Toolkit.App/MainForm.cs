@@ -35,11 +35,13 @@ namespace Toolkit.App
         private DateTime _busySince;
         private bool _busy;
 
-        // Navegación: una fila de botones arriba y una página visible cada vez.
+        // Navegación: menú a la izquierda, por grupos, y una página visible cada vez.
         private FlowLayoutPanel _nav;
         private Panel _content;
         private readonly List<Button> _navButtons = new List<Button>();
         private readonly List<Panel> _pages = new List<Panel>();
+        private readonly List<string[]> _pageHeads = new List<string[]>();   // título y descripción
+        private Label _pageTitle, _pageDesc;
         private int _pageApps = -1, _pageUsers = -1, _pageFirewall = -1;
 
         // Botones que lanzan una ejecución; se bloquean todos mientras hay una en curso.
@@ -124,12 +126,12 @@ namespace Toolkit.App
             Font = Theme.Body;
             BackColor = Theme.Window;
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(760, 540);
+            MinimumSize = new Size(940, 600);
 
             // Orden de dock (se procesa del último al primero): barra de estado abajo,
-            // progreso justo encima, cabecera arriba y el resto para el cuerpo.
-            var split = BuildSplit(); var header = BuildHeader(); var status = BuildStatusBar();
-            Controls.AddRange(new Control[] { split, header, _progress, status });
+            // progreso justo encima, menú a la izquierda y el resto para el cuerpo.
+            var side = BuildSidebar(); var split = BuildSplit(); var status = BuildStatusBar();
+            Controls.AddRange(new Control[] { split, side, _progress, status });
 
             ResumeLayout(false);
             PerformLayout();   // aquí se escala todo a la vez
@@ -138,8 +140,8 @@ namespace Toolkit.App
             // más grande que la pantalla (portátiles de 1366x768 con la barra de
             // tareas, monitores pequeños...).
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Size = new Size(Math.Min(Theme.Px(1000), area.Width - 40),
-                            Math.Min(Theme.Px(740),  area.Height - 40));
+            Size = new Size(Math.Min(Theme.Px(1120), area.Width - 40),
+                            Math.Min(Theme.Px(800),  area.Height - 40));
 
             // La distancia del separador se fija cuando el formulario ya tiene su
             // tamaño real (escalado DPI incluido); antes, WinForms la recorta.
@@ -147,8 +149,7 @@ namespace Toolkit.App
             {
                 if (!WindowPlacement.HasSavedSplitter)
                 {
-                    // 420 px lógicos (cabe la página Soporte entera), pero nunca más del 62 % de la altura.
-                    var want = Math.Min(Theme.Px(420), (int)(_split.Height * 0.62));
+                    var want = (int)(_split.Height * 0.66);
                     want = Math.Max(_split.Panel1MinSize, Math.Min(want, _split.Height - _split.Panel2MinSize - _split.SplitterWidth));
                     try { _split.SplitterDistance = want; } catch (ArgumentException) { }
                 }
@@ -156,36 +157,40 @@ namespace Toolkit.App
                 WarmUpHost();
             };
 
-            Append(LogLevel.Info,  Program.AppName + " v" + Program.AppVersion() + " — los scripts van embebidos en este ejecutable.");
-            Append(LogLevel.Debug, "Auditar evalúa el equipo sin modificar nada. Empieza siempre por ahí.");
         }
 
         // -------------------------------------------------------------------
-        //  Cabecera: equipo/usuario y "Acerca de"
+        //  Menú lateral: páginas por grupos; abajo, equipo, usuario y "Acerca de"
         // -------------------------------------------------------------------
-        private Control BuildHeader()
+        private Control BuildSidebar()
         {
-            var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Theme.Surface };
+            var side = new Panel { Dock = DockStyle.Left, Width = 204, BackColor = Theme.Window };
+            _nav = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                AutoScroll = true, Padding = new Padding(0, 6, 0, 0)
+            };
 
-            var about = Theme.MakeButton("Acerca de", Theme.ButtonKind.Secondary, Theme.GlyphInfo);
-            about.FlatAppearance.BorderSize = 0;
-            about.BackColor = Theme.Surface;
-            about.Dock = DockStyle.Right;
+            var about = Theme.MakeButton("Acerca de");
+            about.Dock = DockStyle.Bottom;
             about.AutoSize = false;
-            about.Width = 118;
-            about.Margin = new Padding(0);
+            about.Height = 30;
+            about.FlatAppearance.BorderSize = 0;
+            about.BackColor = Theme.Window;
+            about.Padding = new Padding(14, 0, 0, 0);
+            about.TextAlign = ContentAlignment.MiddleLeft;
             about.Click += (s, e) => ShowAbout();
-
             var machine = new Label
             {
-                Text = Environment.MachineName + "   ·   " + Environment.UserName + "   ·   v" + Program.AppVersion(),
-                Dock = DockStyle.Fill, AutoEllipsis = true,
-                TextAlign = ContentAlignment.MiddleRight,
-                Padding = new Padding(8, 0, 12, 0),
-                Font = Theme.Body, ForeColor = Theme.TextMuted
+                Dock = DockStyle.Bottom, Height = 62, AutoEllipsis = true, Padding = new Padding(17, 6, 6, 0),
+                Text = "Equipo: " + Environment.MachineName + "\nUsuario: " + Environment.UserName + "\nVersión " + Program.AppVersion(),
+                Font = Theme.Small, ForeColor = Theme.TextMuted
             };
-            header.Controls.AddRange(new Control[] { machine, about, Theme.Rule(DockStyle.Bottom) });
-            return header;
+            side.Controls.Add(_nav);
+            side.Controls.Add(machine);
+            side.Controls.Add(about);
+            side.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.Border });
+            return side;
         }
 
         // -------------------------------------------------------------------
@@ -193,52 +198,53 @@ namespace Toolkit.App
         // -------------------------------------------------------------------
         private Control BuildSplit()
         {
-            // --- Panel superior: tarjeta blanca con la navegación y la página activa ---
-            _nav = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top, Height = 46, BackColor = Theme.Surface,
-                Padding = new Padding(8, 4, 8, 0), WrapContents = false
-            };
-            // Subrayado de acento bajo el botón de la página activa.
-            _nav.Paint += (s, e) =>
-            {
-                var sel = _navButtons.FirstOrDefault(b => b.Tag is bool && (bool)b.Tag);
-                if (sel == null) return;
-                using (var br = new SolidBrush(Theme.Accent))
-                    e.Graphics.FillRectangle(br, sel.Left + Theme.Px(8), _nav.Height - Theme.Px(3), sel.Width - Theme.Px(16), Theme.Px(3));
-            };
+            // --- Panel superior: título de la página y la página activa ---
             _content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
 
-            AddPage("Alta de puesto", Theme.GlyphSetup,    BuildSetupPage());
-            AddPage("Ubicación",    Theme.GlyphLocation, BuildLocationPage());
-            _pageApps  = AddPage("Aplicaciones", Theme.GlyphApps, BuildAppsPage());
-            AddPage("Red",          Theme.GlyphNetwork,  BuildNetworkPage());
-            _pageFirewall = AddPage("Firewall", Theme.GlyphFirewall, BuildFirewallPage());
-            AddPage("Soporte",      Theme.GlyphSupport,  BuildSupportPage());
-            _pageUsers = AddPage("Usuarios", Theme.GlyphUsers, BuildUsersPage());
+            // Orden y grupos por lo que el técnico viene a hacer. Se abre en Soporte.
+            AddGroup("RESOLVER PROBLEMAS");
+            AddPage("Soporte", "Busca el problema. Revisar solo mira; los demás botones hacen cambios y casi todos piden confirmación.", BuildSupportPage());
+            AddPage("Red", "Mide latencia, pérdida, DNS, puertos y certificados hacia los servicios de la empresa. No cambia nada.", BuildNetworkPage());
+            _pageFirewall = AddPage("Firewall y sitios web", "Averigua si el firewall corta una conexión, y bloquea programas o sitios.", BuildFirewallPage());
+            AddPage("Carpetas compartidas", "Para cuando alguien sigue entrando a una carpeta sin que se le pida la contraseña.", BuildSharesPage());
+            AddGroup("CONFIGURAR EL EQUIPO");
+            AddPage("Alta de puesto", "Deja un equipo nuevo listo en un solo paso. Desmarca lo que no aplique.", BuildSetupPage());
+            AddPage("Ubicación", "Activa la ubicación de Windows y de los navegadores para el check-in de Zoho. No hace falta reiniciar.", BuildLocationPage());
+            _pageApps  = AddPage("Aplicaciones", "Instala, actualiza o quita las aplicaciones del catálogo.", BuildAppsPage());
+            _pageUsers = AddPage("Usuarios", "Cuentas locales de este equipo.", BuildUsersPage());
 
-            var card = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(1) };
-            card.Paint += (s, e) => ControlPaint.DrawBorder(e.Graphics, card.ClientRectangle, Theme.Border, ButtonBorderStyle.Solid);
+            _pageTitle = new Label
+            {
+                Dock = DockStyle.Top, Height = 38, Font = Theme.Heading, ForeColor = Theme.Text,
+                Padding = new Padding(13, 10, 0, 0), AutoEllipsis = true
+            };
+            _pageDesc = new Label
+            {
+                Dock = DockStyle.Top, Height = 30, Font = Theme.Body, ForeColor = Theme.TextMuted,
+                Padding = new Padding(15, 4, 12, 0), AutoEllipsis = true
+            };
+            var card = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
             card.Controls.Add(_content);
             card.Controls.Add(Theme.Rule(DockStyle.Top));
-            card.Controls.Add(_nav);
+            card.Controls.Add(_pageDesc);
+            card.Controls.Add(_pageTitle);
 
             // --- Panel inferior: cabecera "Salida" con sus botones y el log ---
             _log = new RichTextBox
             {
                 Dock = DockStyle.Fill, ReadOnly = true,
-                BackColor = Theme.LogBack, ForeColor = Theme.LogText,
+                BackColor = Theme.Surface, ForeColor = Theme.Text,
                 Font = Theme.Mono, BorderStyle = BorderStyle.None,
                 WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both,
                 DetectUrls = false
             };
-            var logPad = new Panel { Dock = DockStyle.Fill, BackColor = Theme.LogBack, Padding = new Padding(10, 8, 4, 6) };
+            var logPad = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(14, 2, 4, 6) };
             logPad.Controls.Add(_log);
 
             var logHead = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = Theme.Surface };
             var logTitle = new Label
             {
-                Text = "Salida", Dock = DockStyle.Left, Width = 90, Font = Theme.Section, ForeColor = Theme.Text,
+                Text = "Resultado", Dock = DockStyle.Left, Width = 120, Font = Theme.Section, ForeColor = Theme.Text,
                 TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 0, 0, 0)
             };
             var logTools = new FlowLayoutPanel
@@ -246,11 +252,11 @@ namespace Toolkit.App
                 Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(0, 4, 6, 0), WrapContents = false
             };
-            var bLogs  = SmallTool("Abrir carpeta de logs", Theme.GlyphFolder);
-            var bHist  = SmallTool("Historial", Theme.GlyphHistory);
+            var bLogs  = SmallTool("Abrir carpeta de logs");
+            var bHist  = SmallTool("Historial");
             bHist.Click += (s, e) => ShowHistory();
-            var bClear = SmallTool("Limpiar", Theme.GlyphClear);
-            var bCopy  = SmallTool("Copiar", Theme.GlyphCopy);
+            var bClear = SmallTool("Limpiar");
+            var bCopy  = SmallTool("Copiar");
             bCopy.Click += (s, e) =>
             {
                 try { Clipboard.SetText(_log.Text); SetStatus(StatusKind.Info, "Salida copiada al portapapeles."); }
@@ -265,22 +271,29 @@ namespace Toolkit.App
             logTools.Controls.AddRange(new Control[] { bLogs, bHist, bClear, bCopy });
             logHead.Controls.AddRange(new Control[] { logTitle, logTools });
 
-            var logCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(1) };
-            logCard.Paint += (s, e) => ControlPaint.DrawBorder(e.Graphics, logCard.ClientRectangle, Theme.Border, ButtonBorderStyle.Solid);
+            var logCard = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
             logCard.Controls.Add(logPad);
             logCard.Controls.Add(logHead);
+            logCard.Controls.Add(Theme.Rule(DockStyle.Top));
 
             // Panel1 es el fijo: al agrandar la ventana, el espacio extra va al log.
             _split = new SplitContainer
             {
-                Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
-                FixedPanel = FixedPanel.Panel1, SplitterWidth = 10,
-                Panel1MinSize = Theme.Px(160), Panel2MinSize = Theme.Px(100), BackColor = Theme.Window
+                // Tamaño inicial antes que los mínimos: con el de fábrica (150x100) no caben y lanza una excepción.
+                Orientation = Orientation.Horizontal, Size = new Size(1000, 1000), SplitterDistance = 500,
+                Dock = DockStyle.Fill, 
+                FixedPanel = FixedPanel.Panel1, SplitterWidth = 8,
+                Panel1MinSize = Theme.Px(160), Panel2MinSize = Theme.Px(170), BackColor = Theme.Window
             };
-            _split.Panel1.Padding = new Padding(16, 12, 16, 0);
-            _split.Panel2.Padding = new Padding(16, 0, 16, 12);
             _split.Panel1.Controls.Add(card);
             _split.Panel2.Controls.Add(logCard);
+            // Al encoger la ventana, WinForms conserva Panel1 aunque aplaste el resultado
+            // por debajo de su mínimo: aquí se recorta Panel1 para que siga leyéndose.
+            _split.SizeChanged += (s, e) =>
+            {
+                var max = _split.Height - _split.Panel2MinSize - _split.SplitterWidth;
+                if (max >= _split.Panel1MinSize && _split.SplitterDistance > max) _split.SplitterDistance = max;
+            };
             // Pista visual de que el separador se puede arrastrar.
             _split.Paint += (s, e) =>
             {
@@ -295,9 +308,9 @@ namespace Toolkit.App
         }
 
         /// <summary>Botón discreto de la cabecera del log (sin borde, se ilumina al pasar).</summary>
-        private static Button SmallTool(string text, string glyph)
+        private static Button SmallTool(string text)
         {
-            var b = Theme.MakeButton(text, Theme.ButtonKind.Secondary, glyph);
+            var b = Theme.MakeButton(text);
             b.FlatAppearance.BorderSize = 0;
             b.Font = Theme.Small;
             b.MinimumSize = new Size(0, 28);
@@ -305,34 +318,40 @@ namespace Toolkit.App
             return b;
         }
 
-        private int AddPage(string title, string glyph, Panel page)
+        private void AddGroup(string title) =>
+            _nav.Controls.Add(new Label
+            {
+                Text = title, AutoSize = false, Size = new Size(200, 30), Font = Theme.Group, ForeColor = Theme.TextMuted,
+                TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(14, 0, 0, 5), Margin = new Padding(0, 6, 0, 0)
+            });
+
+        private int AddPage(string title, string description, Panel page)
         {
             int index = _pages.Count;
-            var b = new Button
-            {
-                Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface, ForeColor = Theme.TextMuted,
-                Font = Theme.Body, Padding = new Padding(8, 0, 10, 0), Margin = new Padding(0, 0, 2, 0),
-                MinimumSize = new Size(0, 38), Cursor = Cursors.Hand, Tag = false,
-                Image = Theme.Glyph(glyph, Theme.TextMuted), ImageAlign = ContentAlignment.MiddleLeft,
-                TextImageRelation = TextImageRelation.ImageBeforeText, TextAlign = ContentAlignment.MiddleLeft,
-                UseVisualStyleBackColor = false
-            };
+            var b = Theme.MakeButton(title, Theme.ButtonKind.Secondary, 203);
+            b.TextAlign = ContentAlignment.MiddleLeft;
+            b.Padding = new Padding(14, 0, 0, 0);
+            b.Margin = new Padding(0);
+            b.BackColor = Theme.Window;
             b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = Theme.Hover;
-            b.FlatAppearance.MouseDownBackColor = Theme.Hover;
+            b.Tag = false;
             b.Click += (s, e) => SelectPage(index);
+            // Barra de acento a la izquierda de la página activa.
+            b.Paint += (s, e) =>
+            {
+                if (!(bool)b.Tag) return;
+                using (var br = new SolidBrush(Theme.Accent)) e.Graphics.FillRectangle(br, 0, 0, Theme.Px(4), b.Height);
+            };
             _navButtons.Add(b);
             _nav.Controls.Add(b);
 
             page.Dock = DockStyle.Fill;
             page.Visible = false;
             _pages.Add(page);
+            _pageHeads.Add(new[] { title, description });
             _content.Controls.Add(page);
             return index;
         }
-
-        private readonly string[] _pageGlyphs = { Theme.GlyphSetup, Theme.GlyphLocation, Theme.GlyphApps, Theme.GlyphNetwork, Theme.GlyphFirewall, Theme.GlyphSupport, Theme.GlyphUsers };
 
         private async void SelectPage(int index)
         {
@@ -342,11 +361,12 @@ namespace Toolkit.App
                 _pages[i].Visible = on;
                 var b = _navButtons[i];
                 b.Tag = on;
-                b.ForeColor = on ? Theme.Accent : Theme.TextMuted;
+                b.BackColor = on ? Theme.Surface : Theme.Window;
                 b.Font = on ? Theme.BodyBold : Theme.Body;
-                b.Image = Theme.Glyph(_pageGlyphs[i], on ? Theme.Accent : Theme.TextMuted);
+                b.Invalidate();
             }
-            _nav.Invalidate();
+            _pageTitle.Text = _pageHeads[index][0];
+            _pageDesc.Text  = _pageHeads[index][1];
 
             // Las listas se cargan la primera vez que se abre la página: no tiene
             // sentido pagarlo al arrancar. Con algo en curso no se lanza otra
@@ -378,7 +398,7 @@ namespace Toolkit.App
                 Dock = DockStyle.Right, Width = 60, TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = Theme.TextMuted, Font = Theme.Mono, Visible = false
             };
-            _btnCancel = Theme.MakeButton("Cancelar", Theme.ButtonKind.Danger, Theme.GlyphStop);
+            _btnCancel = Theme.MakeButton("Cancelar", Theme.ButtonKind.Danger);
             _btnCancel.Dock = DockStyle.Right;
             _btnCancel.AutoSize = false;
             _btnCancel.Width = 112;
@@ -432,7 +452,14 @@ namespace Toolkit.App
             if (!_busy)
             {
                 _progress.Visible = false;
-                if (error == null) SetStatus(StatusKind.Info, "Listo.");
+                if (error == null)
+                {
+                    // Fuera la cabecera técnica del arranque (queda en el archivo de log).
+                    FlushLog();
+                    _log.Clear();
+                    Append(LogLevel.Debug, "Aquí aparece el resultado de cada acción.");
+                    SetStatus(StatusKind.Info, "Listo.");
+                }
                 else SetStatus(StatusKind.Error, "No se pudieron cargar los módulos: " + error);
             }
         }
@@ -475,7 +502,7 @@ namespace Toolkit.App
             if (t == null || t.Status != TaskStatus.RanToCompletion) return;
             if (!Dialogs.Confirm(this, "Cancelar la operación",
                 "Se detendrá la operación en curso.\n\nSi estaba aplicando cambios, pueden quedar a medias: " +
-                "usa 'Auditar' para ver el estado y 'Revertir' si hace falta.",
+                "usa 'Revisar' para ver el estado y 'Revertir' si hace falta.",
                 "Detener ahora", danger: true, cancelText: "Seguir esperando")) return;
             _btnCancel.Enabled = false;
             SetStatus(StatusKind.Warn, "Cancelando...");
@@ -490,10 +517,6 @@ namespace Toolkit.App
             var page = NewPage();
             var stack = NewStack();
 
-            stack.Controls.Add(Theme.Hint(
-                "Activa la ubicación de Windows (servicio, interruptor, consentimiento de todos los perfiles y políticas) " +
-                "y da permiso a los navegadores para que Zoho pueda hacer el check-in. Se aplica sin reiniciar."));
-
             _chkLockDown    = Theme.Check("Impedir que el usuario desactive la ubicación desde Configuración (recomendado)", true);
             _chkBrowsers    = Theme.Check("Permitir la ubicación en Chrome, Edge y Firefox sin preguntar (check-in de Zoho)", true);
             _chkGetPosition = Theme.Check("Obtener coordenadas reales al verificar (tarda hasta 20 s; útil en el piloto)", false);
@@ -501,12 +524,12 @@ namespace Toolkit.App
             stack.Controls.Add(_chkBrowsers);
             stack.Controls.Add(_chkGetPosition);
 
-            var activate = NewButton("Activar ubicación",       Theme.ButtonKind.Success,   Theme.GlyphLocation);
-            var audit    = NewButton("Auditar",                 Theme.ButtonKind.Secondary, Theme.GlyphSearch);
-            var checkIn  = NewButton("Comprobar check-in Zoho", Theme.ButtonKind.Primary,   Theme.GlyphCheck);
-            var geoTest  = NewButton("Probar en el navegador",  Theme.ButtonKind.Secondary, Theme.GlyphGlobe);
-            var settings = NewButton("Ajustes de Windows",      Theme.ButtonKind.Secondary, Theme.GlyphSettings);
-            var rollback = NewButton("Revertir",                Theme.ButtonKind.Danger,    Theme.GlyphUndo);
+            var activate = NewButton("Activar ubicación", Theme.ButtonKind.Primary);
+            var audit    = NewButton("Revisar", Theme.ButtonKind.Secondary);
+            var checkIn  = NewButton("Comprobar check-in Zoho", Theme.ButtonKind.Secondary);
+            var geoTest  = NewButton("Probar en el navegador", Theme.ButtonKind.Secondary);
+            var settings = NewButton("Ajustes", Theme.ButtonKind.Secondary);
+            var rollback = NewButton("Revertir", Theme.ButtonKind.Danger);
 
             var tip = new ToolTip();
             tip.SetToolTip(activate,
@@ -564,10 +587,10 @@ namespace Toolkit.App
                 if (hit.Item != null) hit.Item.Checked = !hit.Item.Checked;
             };
 
-            var apply   = NewButton("Instalar seleccionadas", Theme.ButtonKind.Success,   Theme.GlyphDownload);
-            var remove  = NewButton("Desinstalar",            Theme.ButtonKind.Danger,    Theme.GlyphDelete);
-            var audit   = NewButton("Comprobar instaladas",   Theme.ButtonKind.Secondary, Theme.GlyphSearch);
-            var refresh = NewButton("Recargar catálogo",      Theme.ButtonKind.Secondary, Theme.GlyphRefresh);
+            var apply   = NewButton("Instalar seleccionadas", Theme.ButtonKind.Primary);
+            var remove  = NewButton("Desinstalar", Theme.ButtonKind.Danger);
+            var audit   = NewButton("Comprobar instaladas", Theme.ButtonKind.Secondary);
+            var refresh = NewButton("Recargar catálogo", Theme.ButtonKind.Secondary);
 
             refresh.Click += async (s, e) => await RefreshApps();
             audit.Click   += async (s, e) => await Execute("apps", reportOnly: true);
@@ -763,10 +786,6 @@ namespace Toolkit.App
             var page = NewPage();
             var stack = NewStack();
 
-            stack.Controls.Add(Theme.Hint(
-                "Mide latencia, jitter y pérdida contra los destinos del catálogo, resuelve DNS, prueba puertos TCP, " +
-                "certificados TLS, MTU y proxy. No cambia nada en el equipo."));
-
             // Etiqueta + número + pista en una fila que se parte si no cabe.
             var row = new FlowLayoutPanel
             {
@@ -782,12 +801,12 @@ namespace Toolkit.App
             row.Controls.Add(_pingCount);
             row.Controls.Add(new Label
             {
-                Text = "50 tarda ~1 min; baja a 10 para un vistazo rápido.",
+                Text = "Más pings, medida más fiable. Con 10 basta para un vistazo.",
                 AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body, Margin = new Padding(0, 5, 0, 0)
             });
             stack.Controls.Add(row);
 
-            var run = NewButton("Ejecutar diagnóstico", Theme.ButtonKind.Primary, Theme.GlyphPlay);
+            var run = NewButton("Ejecutar diagnóstico", Theme.ButtonKind.Primary);
             run.Click += async (s, e) => await Execute("network", reportOnly: true);
             stack.Controls.Add(NewButtonRow(run));
 
@@ -811,8 +830,7 @@ namespace Toolkit.App
             // --- 1. Firewall de Windows ---
             stack.Controls.Add(Theme.SectionLabel("Firewall de Windows"));
             stack.Controls.Add(Theme.Hint(
-                "¿No conecta con algo? Escribe el destino y Comprobar conexión dice si es el firewall de Windows (y qué regla), el DNS, " +
-                "el filtro web o algo de fuera. Pausar desactiva el firewall 5 minutos para descartarlo: se reactiva solo, aunque cierres el toolkit."));
+                "Escribe a dónde no conecta y pulsa Comprobar conexión. Pausar apaga el firewall 5 minutos para descartarlo; se reactiva solo."));
 
             var row = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
             row.Controls.Add(new Label { Text = "Destino:", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 6, 6, 0) });
@@ -820,15 +838,15 @@ namespace Toolkit.App
             row.Controls.Add(_fwTarget);
             row.Controls.Add(new Label
             {
-                Text = "host, host:puerto o URL (sin puerto se prueba el 443). Ej.: login.mypurecloud.com  ·  pbx.empresa.com:5061",
+                Text = "Ejemplos: login.mypurecloud.com, pbx.empresa.com:5061",
                 AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body, Margin = new Padding(0, 6, 0, 0)
             });
             stack.Controls.Add(row);
 
-            var bTest   = SupportButton("Comprobar conexión",     Theme.GlyphSearch, Theme.ButtonKind.Primary);
-            var bState  = SupportButton("Estado del firewall",    Theme.GlyphInfo);
-            var bPause  = SupportButton("Pausar firewall 5 min",  Theme.GlyphPause, Theme.ButtonKind.Warn);
-            var bResume = SupportButton("Reactivar ahora",        Theme.GlyphShield);
+            var bTest   = SupportButton("Comprobar conexión", Theme.ButtonKind.Primary);
+            var bState  = SupportButton("Estado del firewall");
+            var bPause  = SupportButton("Pausar firewall 5 min", Theme.ButtonKind.Secondary);
+            var bResume = SupportButton("Reactivar ahora");
             bTest.Click += async (s, e) =>
             {
                 var target = (_fwTarget.Text ?? "").Trim();
@@ -846,9 +864,9 @@ namespace Toolkit.App
             stack.Controls.Add(NewButtonRow(bTest, bState, bPause, bResume));
 
             // --- 2. Programas sin red ---
-            stack.Controls.Add(Theme.SectionLabel("Programas sin red"));
+            stack.Controls.Add(Theme.SectionLabel("Bloquear programas"));
             stack.Controls.Add(Theme.Hint(
-                "Corta la red a un programa con reglas de bloqueo del firewall (entrada y salida). Solo se listan y se quitan las reglas creadas por el toolkit."));
+                "Impide que un programa use la red. Aquí solo salen los bloqueos creados con esta herramienta."));
 
             _fwRules = new ListView
             {
@@ -864,10 +882,10 @@ namespace Toolkit.App
             _fwRules.SelectedIndexChanged += (s, e) => UpdateFirewallButtons();
             stack.Controls.Add(_fwRules);
 
-            var bBlock       = SupportButton("Bloquear programa...", Theme.GlyphBlock, Theme.ButtonKind.Primary);
-            _btnFwUnblock    = SupportButton("Quitar regla",         Theme.GlyphDelete);
-            _btnFwUnblockAll = SupportButton("Quitar todas",         Theme.GlyphDelete, Theme.ButtonKind.Danger);
-            var bRulesRef    = SupportButton("Actualizar lista",     Theme.GlyphRefresh);
+            var bBlock       = SupportButton("Bloquear programa...");
+            _btnFwUnblock    = SupportButton("Quitar regla");
+            _btnFwUnblockAll = SupportButton("Quitar todas", Theme.ButtonKind.Danger);
+            var bRulesRef    = SupportButton("Actualizar lista");
             bBlock.Click += (s, e) => BlockProgram();
             _btnFwUnblock.Click += async (s, e) =>
             {
@@ -887,11 +905,9 @@ namespace Toolkit.App
             stack.Controls.Add(NewButtonRow(bBlock, _btnFwUnblock, _btnFwUnblockAll, bRulesRef));
 
             // --- 3. Filtro web ---
-            stack.Controls.Add(Theme.SectionLabel("Filtro web por categorías"));
+            stack.Controls.Add(Theme.SectionLabel("Bloquear sitios web"));
             stack.Controls.Add(Theme.Hint(
-                "Bloquea sitios por política en Chrome y Edge (el agente ve \"Bloqueado por tu organización\") y en Firefox, y por archivo hosts " +
-                "para las apps de escritorio (WhatsApp, Telegram...). Aplicar sustituye el filtro anterior; Quitar filtro deja todo como estaba. " +
-                "Las listas se ajustan en catalog.json → webFilter."));
+                "Marca lo que quieras bloquear en Chrome, Edge y Firefox y pulsa Aplicar. Quitar filtro lo deja todo como estaba."));
             _wfCats = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0) };
             _wfCats.Controls.Add(new Label { Text = "Cargando categorías...", AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Body });
             stack.Controls.Add(_wfCats);
@@ -905,9 +921,9 @@ namespace Toolkit.App
             _wfHosts = Theme.Check("También en el archivo hosts (apps de escritorio; no solo navegadores)", true);
             stack.Controls.Add(_wfHosts);
 
-            var bApply  = SupportButton("Aplicar filtro",     Theme.GlyphFilter, Theme.ButtonKind.Success);
-            var bClear  = SupportButton("Quitar filtro",      Theme.GlyphUndo,   Theme.ButtonKind.Danger);
-            var bWfInfo = SupportButton("Estado del filtro",  Theme.GlyphInfo);
+            var bApply  = SupportButton("Aplicar filtro", Theme.ButtonKind.Primary);
+            var bClear  = SupportButton("Quitar filtro", Theme.ButtonKind.Danger);
+            var bWfInfo = SupportButton("Estado del filtro");
             bApply.Click  += (s, e) => ApplyWebFilter();
             bClear.Click  += async (s, e) =>
             {
@@ -1089,98 +1105,153 @@ namespace Toolkit.App
         //  compartido; no pasa por el orquestador porque son acciones sueltas.
         //  Todos los botones miden lo mismo para que formen una cuadrícula.
         // -------------------------------------------------------------------
-        private const int SupportButtonWidth = 212;
+        private const int SupportButtonWidth = 170;
 
         private Panel BuildSupportPage()
         {
             var page = NewPage();
-            var stack = NewStack();
-            stack.Padding = new Padding(16, 6, 16, 8);
+            var t = NewActionTable();
 
-            // --- Diagnóstico ---
-            stack.Controls.Add(Theme.SectionLabel("Diagnóstico  ·  no cambia nada"));
-            var bInfo    = SupportButton("Info del equipo",           Theme.GlyphInfo);
-            var bAudio   = SupportButton("Audio y micrófono",         Theme.GlyphAudio);
-            var bPrint   = SupportButton("Impresoras",                Theme.GlyphPrinter);
-            var bUpdate  = SupportButton("Windows Update",            Theme.GlyphUpdate);
-            var bTime    = SupportButton("Hora del sistema",          Theme.GlyphClock);
-            var bEvents  = SupportButton("Errores recientes (24 h)",  Theme.GlyphError);
-            var bProcs   = SupportButton("Procesos que más consumen", Theme.GlyphProcess);
-            var bAv      = SupportButton("Estado del antivirus",     Theme.GlyphShield);
-            bInfo.Click   += async (s, e) => await RunSupport("Info del equipo",   "Get-SupportSummary | Out-Null");
-            bAudio.Click  += async (s, e) => await RunSupport("Audio y micrófono", "Test-AudioSetup | Out-Null");
-            bPrint.Click  += async (s, e) => await RunSupport("Impresoras",        "Get-PrinterReport | Out-Null");
-            bUpdate.Click += async (s, e) => await RunSupport("Windows Update",    "Get-UpdateStatus | Out-Null");
-            bTime.Click   += async (s, e) => await RunSupport("Hora del sistema",  "Get-TimeStatus | Out-Null");
-            bEvents.Click += async (s, e) => await RunSupport("Errores recientes", "Get-RecentErrors | Out-Null");
-            bProcs.Click  += async (s, e) => await RunSupport("Procesos",          "Get-TopProcesses | Out-Null");
-            bAv.Click     += async (s, e) => await RunSupport("Estado del antivirus", "Get-AntivirusStatus | Out-Null");
-            stack.Controls.Add(NewButtonRow(bInfo, bAudio, bPrint, bUpdate, bTime, bEvents, bProcs, bAv));
+            var pdf = Act("Informe PDF...", null, null, kind: Theme.ButtonKind.Primary);
+            pdf.Click += async (s, e) => await ExportReport();
+            AddAction(t, "Datos de este equipo", "Modelo, número de serie, memoria, disco y red.",
+                Act("Ver datos", "Info del equipo", "Get-SupportSummary | Out-Null"), pdf);
 
-            // --- Reparaciones rápidas ---
-            stack.Controls.Add(Theme.SectionLabel("Reparaciones rápidas"));
-            var bNet     = SupportButton("Reparar red",                  Theme.GlyphNetwork);
-            var bNetDeep = SupportButton("Reset de red (reinicia)",      Theme.GlyphNetwork, Theme.ButtonKind.Warn);
-            var bAudioR  = SupportButton("Reiniciar audio",              Theme.GlyphAudio);
-            var bQueue   = SupportButton("Limpiar cola de impresión",    Theme.GlyphPrinter);
-            var bSync    = SupportButton("Sincronizar hora",             Theme.GlyphClock);
-            var bTemp    = SupportButton("Limpiar temporales",           Theme.GlyphBroom);
-            var bMedia   = SupportButton("Permitir micrófono y cámara",  Theme.GlyphMic);
-            var bPower   = SupportButton("No suspender el equipo",       Theme.GlyphSleep);
-            var bScan    = SupportButton("Buscar actualizaciones",       Theme.GlyphUpdate);
-            var bSfc     = SupportButton("Reparar archivos del sistema", Theme.GlyphShield, Theme.ButtonKind.Warn);
-            var bReboot  = SupportButton("Reiniciar equipo (60 s)",      Theme.GlyphPower, Theme.ButtonKind.Danger);
-            var bAbort   = SupportButton("Cancelar reinicio",            Theme.GlyphStop);
+            var net = Act("Revisar", null, null);
+            net.Click += async (s, e) => await Execute("network", reportOnly: true);
+            AddAction(t, "No hay Internet o va mal", "Reparar renueva la IP y el DNS. El reset completo exige reiniciar.",
+                net,
+                Act("Reparar red", "Reparar red", "Repair-Network | Out-Null",
+                    "Se vaciará la caché DNS y se renovará la IP. La red puede cortarse unos segundos.", "Reparar red"),
+                Act("Reset completo", "Reset de red", "Repair-Network -Deep | Out-Null",
+                    "Se restablecerá toda la configuración de red de Windows (Winsock y TCP/IP). Si el equipo tiene una IP fija, apúntala antes: puede perderse.\n\nHabrá que reiniciar el equipo al terminar.", "Hacer el reset"));
 
-            bNet.Click     += async (s, e) => await RunSupport("Reparar red", "Repair-Network | Out-Null",
-                "Se vaciará la caché DNS y se renovará la IP por DHCP. La red se corta uno o dos segundos.", "Reparar red");
-            bNetDeep.Click += async (s, e) => await RunSupport("Reset de red", "Repair-Network -Deep | Out-Null",
-                "Reset profundo: Winsock y pila TCP/IP. Deshace configuraciones de proxy/VPN raras.\n\nHabrá que reiniciar el equipo al terminar.", "Hacer el reset");
-            bAudioR.Click  += async (s, e) => await RunSupport("Reiniciar audio", "Restart-AudioServices | Out-Null",
-                "Se reiniciarán los servicios de audio. El sonido se corta unos segundos; el softphone puede necesitar reabrirse.", "Reiniciar audio");
-            bQueue.Click   += async (s, e) => await RunSupport("Limpiar cola de impresión", "Clear-PrintQueue",
-                "Se eliminarán TODOS los trabajos pendientes de todas las impresoras de este equipo.", "Limpiar la cola");
-            bSync.Click    += async (s, e) => await RunSupport("Sincronizar hora", "Sync-SystemTime | Out-Null");
-            bTemp.Click    += async (s, e) => await RunSupport("Limpiar temporales", "Clear-TempFiles | Out-Null",
-                "Se borrarán los archivos temporales de más de 1 día de todos los perfiles y de Windows, y se vaciará la papelera.", "Limpiar");
-            bMedia.Click   += async (s, e) => await RunSupport("Permitir micrófono y cámara", "Enable-MediaConsent | Out-Null",
-                "Se permitirá el micrófono y la cámara para el equipo, las apps de escritorio y todos los usuarios.\n\nReversible con 'Revertir' (página Ubicación).", "Permitir");
-            bPower.Click   += async (s, e) => await RunSupport("No suspender", "Set-NoSleepPower | Out-Null",
-                "Con corriente, el equipo no se suspenderá ni hibernará; la pantalla se apaga a los 15 min.\nSe desactiva la hibernación (libera varios GB).", "Aplicar");
-            bScan.Click    += async (s, e) => await RunSupport("Buscar actualizaciones", "Start-UpdateScan | Out-Null",
-                "Se pedirá a Windows Update que busque, descargue e instale actualizaciones. Puede pedir reinicio más tarde.", "Buscar");
-            bSfc.Click     += async (s, e) => await RunSupport("Reparar archivos del sistema", "Repair-SystemFiles | Out-Null",
-                "sfc /scannow tarda entre 5 y 20 minutos. No cierres el toolkit mientras tanto.", "Empezar");
-            bReboot.Click  += async (s, e) => await RunSupport("Reiniciar equipo", "Restart-ComputerDelayed -Seconds 60 | Out-Null",
-                "El equipo se reiniciará en 60 segundos. El agente verá un aviso de Windows con la cuenta atrás y podrá guardar.\n\nSe puede cancelar con 'Cancelar reinicio' antes de que venza.", "Reiniciar en 60 s", danger: true);
-            bAbort.Click   += async (s, e) => await RunSupport("Cancelar reinicio", "Restart-ComputerDelayed -Cancel | Out-Null");
-            stack.Controls.Add(NewButtonRow(bNet, bNetDeep, bAudioR, bQueue, bSync, bTemp, bMedia, bPower, bScan, bSfc, bReboot, bAbort));
+            AddAction(t, "No se oye o no funciona el micrófono", "Dispositivos, servicios y permisos de audio.",
+                Act("Revisar", "Audio y micrófono", "Test-AudioSetup | Out-Null"),
+                Act("Reiniciar audio", "Reiniciar audio", "Restart-AudioServices | Out-Null",
+                    "El sonido se corta unos segundos. Puede que haya que volver a abrir el softphone.", "Reiniciar audio"),
+                Act("Permitir micrófono", "Permitir micrófono y cámara", "Enable-MediaConsent | Out-Null",
+                    "Se permitirán el micrófono y la cámara a todos los usuarios y programas de este equipo.\n\nSe puede deshacer con Revertir, en la página Ubicación.", "Permitir"));
 
-            // --- Antivirus ---
+            AddAction(t, "La impresora no imprime", "Estado de las impresoras y trabajos atascados.",
+                Act("Revisar", "Impresoras", "Get-PrinterReport | Out-Null"),
+                Act("Vaciar cola", "Vaciar cola de impresión", "Clear-PrintQueue",
+                    "Se eliminarán TODOS los trabajos pendientes de todas las impresoras de este equipo.", "Vaciar la cola"));
+
+            AddAction(t, "El equipo va lento", "Qué programas consumen más. Limpiar libera espacio en disco.",
+                Act("Revisar", "Procesos", "Get-TopProcesses | Out-Null"),
+                Act("Limpiar temporales", "Limpiar temporales", "Clear-TempFiles | Out-Null",
+                    "Se borrarán los archivos temporales de más de 1 día de todos los usuarios y de Windows, y se vaciará la papelera.", "Limpiar"));
+
+            AddAction(t, "Se cierra o se reinicia solo", "Errores de las últimas 24 horas. Reparar tarda de 5 a 60 minutos.",
+                Act("Revisar", "Errores recientes", "Get-RecentErrors | Out-Null"),
+                Act("Reparar Windows", "Reparar archivos del sistema", "Repair-SystemFiles | Out-Null",
+                    "Se comprobarán y repararán los archivos de Windows (SFC). Tarda de 5 a 20 minutos; si hay daños que SFC no puede arreglar, se usa DISM y puede llegar a una hora.\n\nNo cierres esta ventana mientras tanto.", "Empezar"));
+
+            AddAction(t, "Windows no se actualiza", "Último parche, reinicio pendiente y actualizaciones que faltan.",
+                Act("Revisar", "Windows Update", "Get-UpdateStatus | Out-Null"),
+                Act("Buscar ahora", "Buscar actualizaciones", "Start-UpdateScan | Out-Null",
+                    "Se buscarán actualizaciones (de 1 a 4 minutos) y se abrirá Windows Update para instalarlas.", "Buscar"));
+
+            AddAction(t, "La hora está mal", "Una hora incorrecta impide iniciar sesión en muchas webs.",
+                Act("Revisar", "Hora del sistema", "Get-TimeStatus | Out-Null"),
+                Act("Sincronizar", "Sincronizar hora", "Sync-SystemTime | Out-Null"));
+
             // Desactivarlo es para instalar software corporativo que el analizador
-            // bloquea, con el técnico delante. El módulo programa solo la
-            // reactivación, así que el equipo no se queda sin protección.
-            stack.Controls.Add(Theme.SectionLabel("Antivirus  ·  solo mientras instalas"));
-            var bAvOff = SupportButton("Desactivar 30 min", Theme.GlyphShield, Theme.ButtonKind.Danger);
-            var bAvOn  = SupportButton("Reactivar ahora",   Theme.GlyphShield, Theme.ButtonKind.Success);
-            bAvOff.Click += async (s, e) => await RunSupport("Desactivar antivirus",
-                "Set-DefenderRealtime -Disable -ReenableAfterMinutes 30 | Out-Null",
-                "Se desactivará la protección en tiempo real de Microsoft Defender durante 30 minutos.\n\n" +
-                "Mientras tanto este equipo NO está protegido: instala solo software del catálogo.\n\n" +
-                "Se reactivará sola a los 30 minutos y también si el equipo se reinicia antes.",
-                "Desactivar 30 min", danger: true);
-            bAvOn.Click  += async (s, e) => await RunSupport("Reactivar antivirus",
-                "Set-DefenderRealtime -Enable | Out-Null");
-            stack.Controls.Add(NewButtonRow(bAvOff, bAvOn));
+            // bloquea, con el técnico delante. El módulo programa solo la reactivación.
+            AddAction(t, "El antivirus bloquea una instalación", "Pausa Microsoft Defender 30 minutos. Se reactiva solo.",
+                Act("Revisar", "Estado del antivirus", "Get-AntivirusStatus | Out-Null"),
+                Act("Pausar 30 min", "Pausar antivirus", "Set-DefenderRealtime -Disable -ReenableAfterMinutes 30 | Out-Null",
+                    "Se desactivará la protección en tiempo real de Microsoft Defender durante 30 minutos.\n\n" +
+                    "Mientras tanto este equipo NO está protegido: instala solo software del catálogo.\n\n" +
+                    "Se reactivará sola a los 30 minutos y también si el equipo se reinicia antes.", "Pausar 30 min", Theme.ButtonKind.Danger),
+                Act("Reactivar", "Reactivar antivirus", "Set-DefenderRealtime -Enable | Out-Null"));
 
-            // --- Informe ---
-            stack.Controls.Add(Theme.SectionLabel("Informe"));
-            var bReport = SupportButton("Informe para el ticket...", Theme.GlyphSave, Theme.ButtonKind.Primary);
-            bReport.Click += async (s, e) => await ExportReport();
-            stack.Controls.Add(NewButtonRow(bReport));
+            AddAction(t, "El equipo se suspende solo", "Enchufado, no se suspenderá. La pantalla se apaga a los 15 minutos.",
+                null,
+                Act("No suspender", "No suspender", "Set-NoSleepPower | Out-Null",
+                    "Enchufado a la corriente, el equipo no se suspenderá ni hibernará; la pantalla se apaga a los 15 min.\nSe desactiva la hibernación (libera varios GB).", "Aplicar"));
 
-            page.Controls.Add(stack);
+            AddAction(t, "Reiniciar el equipo", "El usuario ve un aviso y tiene 60 segundos para guardar.",
+                null,
+                Act("Reiniciar", "Reiniciar equipo", "Restart-ComputerDelayed -Seconds 60 | Out-Null",
+                    "El equipo se reiniciará en 60 segundos. El usuario verá un aviso con la cuenta atrás.\n\nSe puede parar con Cancelar reinicio antes de que venza.", "Reiniciar en 60 s", Theme.ButtonKind.Danger),
+                Act("Cancelar reinicio", "Cancelar reinicio", "Restart-ComputerDelayed -Cancel | Out-Null"));
+
+            page.Controls.Add(t);
             return page;
+        }
+
+        // -------------------------------------------------------------------
+        //  Página Carpetas compartidas. "Le quité el acceso y sigue entrando":
+        //  la contraseña guardada está en el equipo que entra; la sesión abierta,
+        //  en el que comparte. Una fila para cada equipo.
+        // -------------------------------------------------------------------
+        private Panel BuildSharesPage()
+        {
+            var page = NewPage();
+            var t = NewActionTable();
+
+            var forget = Act("Olvidar...", null, null, kind: Theme.ButtonKind.Primary);
+            forget.Click += async (s, e) => await ForgetShares();
+            AddAction(t, "Este equipo entra sin pedir contraseña",
+                "Úsalo en el equipo de la persona que entra. Borra la contraseña guardada, las unidades de red y las conexiones abiertas de los servidores que elijas.",
+                Act("Ver guardadas", "Accesos guardados", "Show-SavedShareAccess"), forget);
+
+            AddAction(t, "Le quité el permiso y sigue dentro",
+                "Úsalo en el equipo que comparte la carpeta. Primero quita el permiso; después desconecta a todos para que se aplique.",
+                Act("Ver conectados", "Quién entra a este equipo", "Show-ShareServerReport"),
+                Act("Desconectar a todos", "Desconectar a todos", "Close-ShareSession | Out-Null",
+                    "Se cerrarán todas las conexiones abiertas a las carpetas compartidas de ESTE equipo. Quien tenga un archivo abierto puede perder lo no guardado.\n\n" +
+                    "Al volver a entrar se aplican los permisos actuales: quita antes el acceso a quien no deba entrar.", "Desconectar", Theme.ButtonKind.Danger));
+
+            page.Controls.Add(t);
+            return page;
+        }
+
+        /// <summary>Tabla de problemas: texto a la izquierda y hasta tres botones alineados en columnas (el primero siempre es el de solo mirar).</summary>
+        private static TableLayoutPanel NewActionTable()
+        {
+            var t = NewStack();
+            t.Padding = new Padding(16, 4, 16, 8);
+            t.ColumnCount = 4;
+            for (int i = 0; i < 3; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            return t;
+        }
+
+        private static void AddAction(TableLayoutPanel t, string title, string description, params Button[] buttons)
+        {
+            int row = t.RowCount++;
+            var text = new TableLayoutPanel
+            {
+                ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 6, 12, 7)
+            };
+            text.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            text.Controls.Add(new Label { Text = title, AutoSize = true, Font = Theme.BodyBold, ForeColor = Theme.Text, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0) });
+            text.Controls.Add(new Label { Text = description, AutoSize = true, Font = Theme.Small, ForeColor = Theme.TextMuted, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 1, 0, 0) });
+            t.Controls.Add(text, 0, row);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                if (buttons[i] == null) continue;
+                buttons[i].Anchor = AnchorStyles.None;
+                buttons[i].Margin = new Padding(8, 0, 0, 0);
+                buttons[i].AccessibleName = buttons[i].Text + ": " + title;   // hay varios "Revisar"
+                t.Controls.Add(buttons[i], i + 1, row);
+            }
+            var line = new Panel { Height = 1, BackColor = Theme.BorderSoft, Dock = DockStyle.Top, Margin = new Padding(0) };
+            t.Controls.Add(line, 0, t.RowCount++);
+            t.SetColumnSpan(line, 4);
+        }
+
+        /// <summary>Botón de una fila. Con <paramref name="script"/> lo ejecuta, pidiendo antes <paramref name="confirm"/> si lo hay.</summary>
+        private Button Act(string text, string title, string script, string confirm = null, string okText = "Continuar",
+                           Theme.ButtonKind kind = Theme.ButtonKind.Secondary)
+        {
+            var b = SupportButton(text, kind, 144);
+            if (script != null)
+                b.Click += async (s, e) => await RunSupport(title, script, confirm, okText, danger: kind == Theme.ButtonKind.Danger);
+            return b;
         }
 
         /// <summary>
@@ -1210,9 +1281,46 @@ namespace Toolkit.App
             try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { }
         }
 
-        private Button SupportButton(string text, string glyph, Theme.ButtonKind kind = Theme.ButtonKind.Secondary)
+        /// <summary>
+        /// Lista los servidores con acceso guardado, deja marcar cuáles y los olvida.
+        /// Se elige por servidor: borrar todo el Administrador de credenciales se
+        /// llevaría también las sesiones de Office, Git o escritorio remoto.
+        /// </summary>
+        private async Task ForgetShares()
         {
-            var b = Theme.MakeButton(text, kind, glyph, SupportButtonWidth);
+            SetBusy(true, "Buscando accesos guardados...");
+            var rows = new List<string[]>();
+            string error = null;
+            await Task.Run(() =>
+            {
+                try
+                {
+                    foreach (var o in SharedHost().Invoke("Get-SavedShareAccess"))
+                        if (o != null)
+                            rows.Add(new[] { Prop(o, "Server"), PropBool(o, "SavedPassword") ? Prop(o, "User") : "(no guardada)", Prop(o, "Links") });
+                }
+                catch (PipelineStoppedException) { error = "Cancelado."; }
+                catch (Exception ex) { error = ex.Message; }
+            });
+            SetBusy(false, error ?? rows.Count + " servidor(es) con acceso guardado.", error != null ? StatusKind.Error : StatusKind.Info);
+            if (error != null) { Dialogs.Warn(this, "Olvidar contraseñas", error); return; }
+
+            string[] servers;
+            using (var dlg = new ForgetSharesDialog(rows))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                servers = dlg.Servers;
+            }
+            await RunSupport("Olvidar contraseñas", "param($Servers) Clear-SavedShareAccess -Servers $Servers | Out-Null",
+                "Se olvidará todo el acceso a:\n    " + string.Join("\n    ", servers) + "\n\n" +
+                "Se borran la contraseña guardada, las unidades de red y las conexiones abiertas. Guarda antes los archivos abiertos desde esas carpetas.\n\n" +
+                "Si Windows mantiene viva la conexión, se reinicia su servicio de red y las demás carpetas compartidas se cortan unos segundos.",
+                "Olvidar", danger: true, parameters: new Dictionary<string, object> { { "Servers", servers } });
+        }
+
+        private Button SupportButton(string text, Theme.ButtonKind kind = Theme.ButtonKind.Secondary, int width = SupportButtonWidth)
+        {
+            var b = Theme.MakeButton(text, kind, width);
             _actionButtons.Add(b);
             return b;
         }
@@ -1257,7 +1365,7 @@ namespace Toolkit.App
             else if (error != null)
             {
                 Append(LogLevel.Error, "ERROR: " + error);
-                SetBusy(false, title + ": error. Revisa la salida.", StatusKind.Error);
+                SetBusy(false, title + ": error. Mira el resultado.", StatusKind.Error);
             }
             else
             {
@@ -1281,7 +1389,7 @@ namespace Toolkit.App
                 BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body, Margin = new Padding(0)
             };
             _users.Columns.Add("Usuario", Theme.Px(150));
-            _users.Columns.Add("Estado", Theme.Px(90));
+            _users.Columns.Add("Estado", Theme.Px(110));
             _users.Columns.Add("Admin", Theme.Px(55));
             _users.Columns.Add("Contraseña", Theme.Px(100));
             _users.Columns.Add("Último inicio", Theme.Px(115));
@@ -1295,22 +1403,22 @@ namespace Toolkit.App
             // Botonera vertical: los botones se apilan y comparten anchura.
             var side = new FlowLayoutPanel
             {
-                FlowDirection = FlowDirection.TopDown, WrapContents = false, Width = 206,
+                FlowDirection = FlowDirection.TopDown, WrapContents = false, Width = 190,
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom,   // alto = el de la fila; si no cabe, scroll
                 AutoScroll = true, Margin = new Padding(10, 0, 0, 0)
             };
-            Func<string, Theme.ButtonKind, string, Button> mk = (text, kind, glyph) =>
+            Func<string, Theme.ButtonKind, Button> mk = (text, kind) =>
             {
-                var b = Theme.MakeButton(text, kind, glyph, 196);
+                var b = Theme.MakeButton(text, kind, 180);
                 b.Margin = new Padding(0, 0, 0, 6);
                 return b;
             };
-            _btnUsersRefresh = mk("Actualizar lista",      Theme.ButtonKind.Secondary, Theme.GlyphRefresh);
-            _btnUserNew      = mk("Nuevo usuario...",      Theme.ButtonKind.Success,   Theme.GlyphAdd);
-            _btnUserPwd      = mk("Cambiar contraseña...", Theme.ButtonKind.Secondary, Theme.GlyphKey);
-            _btnUserNoPwd    = mk("Quitar contraseña",     Theme.ButtonKind.Secondary, Theme.GlyphKey);
-            _btnUserToggle   = mk("Deshabilitar",          Theme.ButtonKind.Secondary, Theme.GlyphBlock);
-            _btnUserDelete   = mk("Eliminar usuario",      Theme.ButtonKind.Danger,    Theme.GlyphDelete);
+            _btnUsersRefresh = mk("Actualizar lista", Theme.ButtonKind.Secondary);
+            _btnUserNew      = mk("Nuevo usuario...", Theme.ButtonKind.Primary);
+            _btnUserPwd      = mk("Cambiar contraseña...", Theme.ButtonKind.Secondary);
+            _btnUserNoPwd    = mk("Quitar contraseña", Theme.ButtonKind.Secondary);
+            _btnUserToggle   = mk("Deshabilitar", Theme.ButtonKind.Secondary);
+            _btnUserDelete   = mk("Eliminar usuario", Theme.ButtonKind.Danger);
 
             _btnUsersRefresh.Click += async (s, e) => await RefreshUsers();
             _btnUserNew.Click      += (s, e) => CreateUser();
@@ -1563,9 +1671,9 @@ namespace Toolkit.App
         }
 
         /// <summary>Botón de acción de una página: se registra para bloquearse mientras hay algo en curso.</summary>
-        private Button NewButton(string text, Theme.ButtonKind kind, string glyph)
+        private Button NewButton(string text, Theme.ButtonKind kind)
         {
-            var b = Theme.MakeButton(text, kind, glyph);
+            var b = Theme.MakeButton(text, kind);
             _actionButtons.Add(b);
             return b;
         }
@@ -1725,7 +1833,7 @@ namespace Toolkit.App
 
             if (!ok2)
             {
-                Dialogs.Warn(this, checkIn ? "Check-in de Zoho" : "Resultado", verdict + "\n\nRevisa la salida para el detalle.");
+                Dialogs.Warn(this, checkIn ? "Check-in de Zoho" : "Resultado", verdict + "\n\nMira el resultado para el detalle.");
             }
             return exitCode;
         }
@@ -1783,20 +1891,16 @@ namespace Toolkit.App
             var page = NewPage();
             var stack = NewStack();
 
-            stack.Controls.Add(Theme.Hint(
-                "Deja un equipo nuevo listo para un agente en un solo paso: aplica cada bloque en orden, con una sola confirmación, " +
-                "y termina con el reporte para el ticket. Desmarca lo que no aplique en esta sede."));
-
             _stLocation = Theme.Check("Activar la ubicación (servicio, políticas, todos los usuarios y navegadores; con las opciones de la página Ubicación)", true);
             _stMedia    = Theme.Check("Permitir micrófono y cámara para todos los usuarios y apps de escritorio", true);
             _stPower    = Theme.Check("No suspender el equipo con corriente (la pantalla se apaga a los 15 min)", true);
-            _stTime     = Theme.Check("Sincronizar la hora con NTP", true);
-            _stApps     = Theme.Check("Instalar las aplicaciones del catálogo marcadas como enabled=true que falten", true);
+            _stTime     = Theme.Check("Sincronizar la hora", true);
+            _stApps     = Theme.Check("Instalar las aplicaciones activas en el catálogo que falten", true);
             _stCheckIn  = Theme.Check("Comprobar el check-in de Zoho al terminar", true);
             _stReport   = Theme.Check("Generar el informe PDF del equipo y abrir la carpeta", true);
             foreach (var c in new[] { _stLocation, _stMedia, _stPower, _stTime, _stApps, _stCheckIn, _stReport }) stack.Controls.Add(c);
 
-            var run = NewButton("Preparar este equipo", Theme.ButtonKind.Success, Theme.GlyphPlay);
+            var run = NewButton("Preparar este equipo", Theme.ButtonKind.Primary);
             run.Click += (s, e) => RunSetup();
             stack.Controls.Add(NewButtonRow(run));
 
@@ -1839,12 +1943,12 @@ namespace Toolkit.App
                 n++;
                 SetBusy(true, "Alta de puesto " + n + "/" + steps.Count + ": " + step.Name + "...");
                 Append(LogLevel.Info, "");
-                Append(LogLevel.Info, "════════ ALTA DE PUESTO · paso " + n + "/" + steps.Count + ": " + step.Name.ToUpperInvariant() + " ════════");
+                Append(LogLevel.Info, "ALTA DE PUESTO - Paso " + n + " de " + steps.Count + ": " + step.Name);
                 var code = await step.Run();
-                if (code == ScriptHost.ExitCancelled) { cancelled = true; results.Add("■ " + step.Name + ": cancelado"); break; }
-                if (code == Program.ExitRebootNeeded) { reboot = true; results.Add("✓ " + step.Name + " (requiere reinicio)"); continue; }
-                if (code == 0) results.Add("✓ " + step.Name);
-                else { anyFail = true; results.Add("✗ " + step.Name + ": " + DescribeExit(code)); }
+                if (code == ScriptHost.ExitCancelled) { cancelled = true; results.Add("Cancelado: " + step.Name + ""); break; }
+                if (code == Program.ExitRebootNeeded) { reboot = true; results.Add("Correcto: " + step.Name + " (requiere reinicio)"); continue; }
+                if (code == 0) results.Add("Correcto: " + step.Name);
+                else { anyFail = true; results.Add("FALLO: " + step.Name + ": " + DescribeExit(code)); }
             }
 
             string reportPath = null;
@@ -1854,24 +1958,24 @@ namespace Toolkit.App
                 reportPath = await RunSupportValue(
                     "param($Root, $Tecnico) Export-SupportReport -Root $Root -Tecnico $Tecnico -Notas 'Alta de puesto'",
                     new Dictionary<string, object> { { "Root", _args.Root }, { "Tecnico", Environment.UserName } });
-                results.Add(reportPath != null ? "✓ Informe: " + reportPath : "✗ Informe: no se pudo guardar");
+                results.Add(reportPath != null ? "Correcto: Informe: " + reportPath : "FALLO: Informe: no se pudo guardar");
             }
 
             var summary = string.Join("\n", results);
             if (cancelled)
                 SetBusy(false, "Alta de puesto cancelada.", StatusKind.Warn);
             else if (anyFail)
-                SetBusy(false, "Alta de puesto terminada con fallos. Revisa la salida.", StatusKind.Error);
+                SetBusy(false, "Alta de puesto terminada con fallos. Mira el resultado.", StatusKind.Error);
             else
                 SetBusy(false, reboot ? "Alta de puesto terminada. Requiere reinicio." : "Alta de puesto terminada.", reboot ? StatusKind.Warn : StatusKind.Ok);
 
             Append(LogLevel.Info, "");
             Append(anyFail ? LogLevel.Warn : LogLevel.Ok, "RESUMEN DEL ALTA DE PUESTO");
-            foreach (var r in results) Append(r.StartsWith("✗") ? LogLevel.Error : r.StartsWith("■") ? LogLevel.Warn : LogLevel.Ok, "  " + r);
+            foreach (var r in results) Append(r.StartsWith("FALLO") ? LogLevel.Error : r.StartsWith("Cancelado") ? LogLevel.Warn : LogLevel.Ok, "  " + r);
 
             if (!cancelled)
             {
-                if (anyFail) Dialogs.Warn(this, "Alta de puesto", "Terminado con fallos:\n\n" + summary + "\n\nRevisa la salida para el detalle.");
+                if (anyFail) Dialogs.Warn(this, "Alta de puesto", "Terminado con fallos:\n\n" + summary + "\n\nMira el resultado para el detalle.");
                 else Dialogs.Info(this, "Alta de puesto", (reboot ? "Terminado. El equipo requiere reinicio.\n\n" : "Equipo listo.\n\n") + summary);
                 if (!string.IsNullOrEmpty(reportPath) && System.IO.File.Exists(reportPath))
                 {
@@ -1963,6 +2067,13 @@ namespace Toolkit.App
 
         private void SetBusy(bool busy, string status, StatusKind kind = StatusKind.Ok)
         {
+            // Al deshabilitar el botón pulsado, WinForms pasa el foco al siguiente control
+            // activo y la página se desplaza sola. El foco espera en el resultado y vuelve.
+            if (busy && !_busy)
+            {
+                _focusBefore = _split.Panel1.ContainsFocus ? FocusedControl(_split) : null;
+                if (_focusBefore != null) _log.Focus();
+            }
             _busy = busy;
             foreach (var b in _actionButtons) b.Enabled = !busy;
             _apps.Enabled = !busy;
@@ -1990,7 +2101,17 @@ namespace Toolkit.App
             {
                 _clock.Stop();
                 SetStatus(kind, status);
+                if (_focusBefore != null && _log.Focused && _focusBefore.CanFocus) _focusBefore.Focus();
+                _focusBefore = null;
             }
+        }
+
+        private Control _focusBefore;
+
+        private static Control FocusedControl(Control c)
+        {
+            while (c != null && !c.Focused) c = c.Controls.Cast<Control>().FirstOrDefault(x => x.ContainsFocus);
+            return c;
         }
 
         // -------------------------------------------------------------------
@@ -2026,6 +2147,9 @@ namespace Toolkit.App
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         private const int WM_SETREDRAW = 0x000B;
 
+        private static readonly System.Text.RegularExpressions.Regex LogPrefix =
+            new System.Text.RegularExpressions.Regex(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[(\w+)\s*\] ?");
+
         private void FlushLog()
         {
             // Primero se libera la marca y luego se vacía la cola: una línea que
@@ -2045,10 +2169,17 @@ namespace Toolkit.App
             {
                 foreach (var line in batch)
                 {
+                    // En pantalla sobran la fecha y la etiqueta de nivel: ya lo dice el
+                    // color. El archivo de log las conserva.
+                    var m = LogPrefix.Match(line.Value);
+                    var text = line.Value.Substring(m.Length);
+                    if (text.Length > 0 && text.Trim('=').Length == 0) continue;
+                    bool step = m.Success && m.Groups[1].Value == "STEP";
                     _log.SelectionStart = _log.TextLength;
                     _log.SelectionLength = 0;
-                    _log.SelectionColor = LevelColor(line.Key);
-                    _log.AppendText(line.Value + Environment.NewLine);
+                    _log.SelectionFont = step ? Theme.MonoBold : Theme.Mono;
+                    _log.SelectionColor = step ? Theme.Accent : LevelColor(line.Key);
+                    _log.AppendText(text + Environment.NewLine);
                 }
                 _log.SelectionColor = _log.ForeColor;
             }
@@ -2067,11 +2198,11 @@ namespace Toolkit.App
         {
             switch (level)
             {
-                case LogLevel.Ok:    return Theme.LogOk;
-                case LogLevel.Warn:  return Theme.LogWarn;
-                case LogLevel.Error: return Theme.LogError;
-                case LogLevel.Debug: return Theme.LogDebug;
-                default:             return Theme.LogText;
+                case LogLevel.Ok:    return Theme.Ok;
+                case LogLevel.Warn:  return Theme.Warn;
+                case LogLevel.Error: return Theme.Danger;
+                case LogLevel.Debug: return Theme.TextMuted;
+                default:             return Theme.Text;
             }
         }
     }

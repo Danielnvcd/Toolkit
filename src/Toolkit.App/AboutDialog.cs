@@ -67,11 +67,11 @@ namespace Toolkit.App
             root.Controls.Add(text, 1, 0);
 
             // Franja de botones, como en el resto de diálogos.
-            var web = Theme.MakeButton("Actualizaciones y guía de uso", Theme.ButtonKind.Primary, Theme.GlyphGlobe);
+            var web = Theme.MakeButton("Actualizaciones y guía de uso", Theme.ButtonKind.Primary);
             web.Margin = new Padding(8, 0, 0, 0);
             web.Click += (s, e) => OpenSite();
             var ok = Theme.MakeButton("Cerrar", Theme.ButtonKind.Secondary);
-            ok.MinimumSize = new Size(104, 34);
+            ok.MinimumSize = new Size(104, 30);
             ok.Margin = new Padding(8, 0, 0, 0);
             ok.DialogResult = DialogResult.OK;
             AcceptButton = CancelButton = ok;

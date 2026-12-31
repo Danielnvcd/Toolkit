@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Toolkit.App
@@ -39,7 +41,7 @@ namespace Toolkit.App
 
             Ok = Theme.MakeButton(okText, Theme.ButtonKind.Primary);
             Cancel = Theme.MakeButton("Cancelar", Theme.ButtonKind.Secondary);
-            Ok.MinimumSize = Cancel.MinimumSize = new Size(104, 34);
+            Ok.MinimumSize = Cancel.MinimumSize = new Size(104, 30);
             Ok.Margin = Cancel.Margin = new Padding(8, 0, 0, 0);
             Cancel.DialogResult = DialogResult.Cancel;
             Ok.Click += (s, e) => { if (ValidateInput()) DialogResult = DialogResult.OK; };
@@ -77,7 +79,7 @@ namespace Toolkit.App
         protected abstract bool ValidateInput();
 
         protected Label AddLabel(string text, int row) =>
-            Put(new Label { Text = text, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 7, 14, 0) }, 0, row);
+            Put(new Label { Text = text, AutoSize = true, Font = Theme.Body, Padding = new Padding(0, 0, 4, 0), ForeColor = Theme.Text, Margin = new Padding(0, 7, 14, 0) }, 0, row);
 
         protected TextBox AddBox(int row, bool password = false)
         {
@@ -173,6 +175,51 @@ namespace Toolkit.App
         }
 
         protected override bool ValidateInput() => true;
+    }
+
+    /// <summary>Elige de qué servidores se olvida la contraseña. Nada viene marcado: se borra solo lo que se elige.</summary>
+    internal sealed class ForgetSharesDialog : InputDialog
+    {
+        private readonly ListView _list;
+        private readonly TextBox _other;
+
+        public string[] Servers =>
+            _list.CheckedItems.Cast<ListViewItem>().Select(i => i.Text)
+                 .Concat(_other.Text.Split(new[] { ',', ';' }).Select(s => s.Trim()).Where(s => s.Length > 0))
+                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        public ForgetSharesDialog(IEnumerable<string[]> rows) : base("Olvidar contraseñas de carpetas compartidas", "Continuar", 640)
+        {
+            var intro = new Label
+            {
+                Text = "Marca los servidores a los que este usuario debe dejar de entrar. Si el mismo equipo sale por nombre y por IP, basta con marcar uno.",
+                AutoSize = true, MaximumSize = new Size(590, 0), ForeColor = Theme.TextMuted, Margin = new Padding(0, 0, 0, 10)
+            };
+            Grid.Controls.Add(intro, 0, 0);
+            Grid.SetColumnSpan(intro, 2);
+
+            _list = new ListView
+            {
+                View = View.Details, CheckBoxes = true, FullRowSelect = true, HideSelection = false,
+                BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body, Height = 170, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10)
+            };
+            _list.Columns.Add("Servidor", Theme.Px(170));
+            _list.Columns.Add("Contraseña de", Theme.Px(160));
+            _list.Columns.Add("Unidades y conexiones", Theme.Px(245));
+            foreach (var r in rows) _list.Items.Add(new ListViewItem(r));
+            Grid.Controls.Add(_list, 0, 1);
+            Grid.SetColumnSpan(_list, 2);
+
+            AddLabel("Otro servidor o IP", 2);
+            _other = AddBox(2);
+        }
+
+        protected override bool ValidateInput()
+        {
+            if (Servers.Length > 0) return true;
+            Dialogs.Info(this, "Olvidar contraseñas", "Marca al menos un servidor o escribe su nombre.");
+            return false;
+        }
     }
 
     /// <summary>Datos para crear una cuenta local nueva.</summary>

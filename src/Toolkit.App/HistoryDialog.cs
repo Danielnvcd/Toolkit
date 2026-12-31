@@ -79,10 +79,10 @@ namespace Toolkit.App
                 _list.Items.Add(item);
             }
 
-            var open  = Theme.MakeButton("Abrir log", Theme.ButtonKind.Primary, Theme.GlyphFolder);
+            var open  = Theme.MakeButton("Abrir log", Theme.ButtonKind.Primary);
             var close = Theme.MakeButton("Cerrar", Theme.ButtonKind.Secondary);
             open.Margin = close.Margin = new Padding(8, 0, 0, 0);
-            close.MinimumSize = new Size(104, 34);
+            close.MinimumSize = new Size(104, 30);
             open.Click += (s, e) => OpenSelected();
             close.DialogResult = DialogResult.Cancel;
             var bar = new FlowLayoutPanel

@@ -17,83 +17,38 @@ namespace Toolkit.App
     internal static class Theme
     {
         // --- Paleta -----------------------------------------------------------
-        public static readonly Color Window     = Color.FromArgb(243, 243, 243);
+        // Neutros y un solo color de acento. El rojo, el ambar y el verde se reservan
+        // para el ESTADO (resultado, avisos), no para decorar botones.
+        public static readonly Color Window     = Color.FromArgb(240, 241, 243);
         public static readonly Color Surface    = Color.White;
-        public static readonly Color Border     = Color.FromArgb(218, 218, 218);
-        public static readonly Color BorderSoft = Color.FromArgb(232, 232, 232);
-        public static readonly Color Text       = Color.FromArgb(31, 41, 55);
-        public static readonly Color TextMuted  = Color.FromArgb(107, 114, 128);
-        public static readonly Color Accent     = Color.FromArgb(15, 108, 189);
-        public static readonly Color AccentDark = Color.FromArgb(10, 84, 150);
-        public static readonly Color AccentSoft = Color.FromArgb(232, 241, 250);
-        public static readonly Color Ok         = Color.FromArgb(16, 124, 16);
-        public static readonly Color Warn       = Color.FromArgb(157, 93, 0);
-        public static readonly Color WarnSoft   = Color.FromArgb(255, 244, 229);
-        public static readonly Color Danger     = Color.FromArgb(196, 43, 28);
-        public static readonly Color DangerSoft = Color.FromArgb(253, 236, 234);
-        public static readonly Color Hover      = Color.FromArgb(236, 236, 236);
-
-        // Log (panel oscuro): colores apagados para que no chillen sobre el negro.
-        public static readonly Color LogBack  = Color.FromArgb(30, 30, 32);
-        public static readonly Color LogText  = Color.FromArgb(214, 214, 214);
-        public static readonly Color LogOk    = Color.FromArgb(137, 209, 133);
-        public static readonly Color LogWarn  = Color.FromArgb(230, 196, 110);
-        public static readonly Color LogError = Color.FromArgb(240, 128, 122);
-        public static readonly Color LogDebug = Color.FromArgb(128, 132, 140);
+        public static readonly Color Border     = Color.FromArgb(200, 204, 209);
+        public static readonly Color BorderSoft = Color.FromArgb(228, 230, 233);
+        public static readonly Color Text       = Color.FromArgb(32, 36, 42);
+        public static readonly Color TextMuted  = Color.FromArgb(92, 99, 108);
+        public static readonly Color Accent     = Color.FromArgb(31, 78, 121);
+        public static readonly Color AccentDark = Color.FromArgb(23, 60, 94);
+        public static readonly Color Ok         = Color.FromArgb(28, 105, 45);
+        public static readonly Color Warn       = Color.FromArgb(146, 84, 0);
+        public static readonly Color Danger     = Color.FromArgb(168, 34, 26);
+        public static readonly Color Hover      = Color.FromArgb(230, 233, 237);
 
         // --- Fuentes ----------------------------------------------------------
         public static readonly Font Body      = new Font("Segoe UI", 9.5F);
         public static readonly Font BodyBold  = new Font("Segoe UI", 9.5F, FontStyle.Bold);
         public static readonly Font Small     = new Font("Segoe UI", 8.75F);
-        public static readonly Font Title     = new Font("Segoe UI", 12F, FontStyle.Bold);
-        public static readonly Font Heading   = new Font("Segoe UI", 15F, FontStyle.Bold);
+        public static readonly Font Title     = new Font("Segoe UI Semibold", 11F);
+        public static readonly Font Heading   = new Font("Segoe UI Semibold", 13F);
         public static readonly Font Section   = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        public static readonly Font Group     = new Font("Segoe UI", 7.75F, FontStyle.Bold);
         public static readonly Font Mono      = new Font("Consolas", 9.5F);
-        public static readonly Font Icons     = new Font("Segoe MDL2 Assets", 12F);
+        public static readonly Font MonoBold  = new Font("Consolas", 9.5F, FontStyle.Bold);
 
         // --- Glifos Segoe MDL2 Assets ------------------------------------------
-        public const string GlyphLocation  = "";   // MapPin
-        public const string GlyphApps      = "";   // AllApps
-        public const string GlyphNetwork   = "";   // NetworkTower
-        public const string GlyphSupport   = "";   // Repair
-        public const string GlyphUsers     = "";   // People
-        public const string GlyphPlay      = "";   // Play
-        public const string GlyphSearch    = "";   // Search (auditar)
-        public const string GlyphCheck     = "";   // CheckMark
-        public const string GlyphGlobe     = "";   // Globe
-        public const string GlyphSettings  = "";   // Setting
-        public const string GlyphUndo      = "";   // Undo
-        public const string GlyphRefresh   = "";   // Refresh
-        public const string GlyphDownload  = "";   // Download
         public const string GlyphInfo      = "";   // Info
-        public const string GlyphAudio     = "";   // Volume
-        public const string GlyphPrinter   = "";   // Print
-        public const string GlyphUpdate    = "";   // Sync
         public const string GlyphClock     = "";   // Recent
         public const string GlyphError     = "";   // ErrorBadge
-        public const string GlyphProcess   = "";   // Diagnostic
-        public const string GlyphRepair    = "";   // Repair
-        public const string GlyphPower     = "";   // PowerButton
-        public const string GlyphMic       = "";   // Microphone
-        public const string GlyphBroom     = "";   // Broom
-        public const string GlyphShield    = "";   // Shield
-        public const string GlyphSave      = "";   // Save
-        public const string GlyphCopy      = "";   // Copy
-        public const string GlyphFolder    = "";   // Folder
-        public const string GlyphClear     = "";   // Clear
-        public const string GlyphAdd       = "";   // Add
-        public const string GlyphKey       = "";   // Permissions (llave)
-        public const string GlyphBlock     = "";   // Blocked
-        public const string GlyphDelete    = "";   // Delete
         public const string GlyphWarning   = "";   // Warning
-        public const string GlyphStop      = "";   // Stop
         public const string GlyphOk        = "";   // Completed
-        public const string GlyphSleep     = "";   // Sleep
-        public const string GlyphSetup     = "\uE7B8";   // Package: alta de puesto
-        public const string GlyphHistory   = "\uE81C";   // History
-        public const string GlyphFirewall  = "\uE72E";   // Lock: firewall y bloqueos
-        public const string GlyphFilter    = "\uE71C";   // Filter: filtro web
-        public const string GlyphPause     = "\uE769";   // Pause: pausar firewall
 
         private static readonly Dictionary<string, Bitmap> _glyphCache = new Dictionary<string, Bitmap>();
 
@@ -141,95 +96,43 @@ namespace Toolkit.App
         }
 
         // --- Botones ----------------------------------------------------------
-        public enum ButtonKind { Primary, Secondary, Danger, Warn, Success }
+        public enum ButtonKind { Primary, Secondary, Danger }
 
         /// <summary>
-        /// Botón plano con borde fino y hover. Un solo aspecto para toda la app:
-        ///   Primary   acento sólido, texto blanco (la acción principal de cada página)
+        /// Un solo aspecto para toda la app, solo texto:
+        ///   Primary   acento sólido (la acción principal; una por bloque)
         ///   Secondary blanco con borde (todo lo demás)
-        ///   Danger    blanco con texto y borde rojos (irreversible)
-        ///   Warn      blanco con texto ámbar (requiere reinicio / tarda mucho)
-        ///   Success   verde sólido (acciones que "arreglan": activar, instalar)
+        ///   Danger    como Secondary con el texto en rojo (borra o corta algo)
         /// </summary>
-        public static Button MakeButton(string text, ButtonKind kind = ButtonKind.Secondary, string glyph = null, int? width = null)
+        public static Button MakeButton(string text, ButtonKind kind = ButtonKind.Secondary, int? width = null)
         {
+            var solid = kind == ButtonKind.Primary;
             var b = new Button
             {
                 Text = text,
                 AutoSize = width == null,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(width ?? 96, 34),
-                Padding = new Padding(glyph != null ? 6 : 10, 0, 10, 0),
+                MinimumSize = new Size(width ?? 96, 30),
+                Padding = new Padding(width == null ? 10 : 2, 0, width == null ? 10 : 2, 0),
                 FlatStyle = FlatStyle.Flat,
-                Font = kind == ButtonKind.Primary || kind == ButtonKind.Success ? BodyBold : Body,
+                Font = Body,
                 Margin = new Padding(0, 0, 8, 8),
                 UseVisualStyleBackColor = false,
-                Cursor = Cursors.Hand,
-                TextAlign = ContentAlignment.MiddleCenter
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = solid ? Color.White : kind == ButtonKind.Danger ? Danger : Text,
+                BackColor = solid ? Accent : Surface
             };
-            if (width != null) { b.Width = width.Value; b.Height = 34; b.TextAlign = ContentAlignment.MiddleLeft; }
+            if (width != null) { b.Width = width.Value; b.Height = 30; }
             b.FlatAppearance.BorderSize = 1;
-            Style(b, kind);
-            if (glyph != null)
+            b.FlatAppearance.BorderColor = solid ? Accent : Border;
+            b.FlatAppearance.MouseOverBackColor = b.FlatAppearance.MouseDownBackColor = solid ? AccentDark : Hover;
+            // Deshabilitado, un botón sólido con texto gris no se lee: pasa a neutro.
+            if (solid) b.EnabledChanged += (s, e) =>
             {
-                b.Image = Glyph(glyph, b.ForeColor);
-                b.ImageAlign = ContentAlignment.MiddleLeft;
-                b.TextImageRelation = TextImageRelation.ImageBeforeText;
-                b.TextAlign = ContentAlignment.MiddleLeft;
-                // Deshabilitado: el icono también se atenúa.
-                b.EnabledChanged += (s, e) => b.Image = Glyph(glyph, b.Enabled ? ForeOf(kind) : TextMuted);
-            }
+                b.BackColor = b.Enabled ? Accent : Window;
+                b.FlatAppearance.BorderColor = b.Enabled ? Accent : Border;
+            };
             return b;
-        }
-
-        private static Color ForeOf(ButtonKind kind)
-        {
-            switch (kind)
-            {
-                case ButtonKind.Primary:
-                case ButtonKind.Success: return Color.White;
-                case ButtonKind.Danger:  return Danger;
-                case ButtonKind.Warn:    return Warn;
-                default:                 return Text;
-            }
-        }
-
-        private static void Style(Button b, ButtonKind kind)
-        {
-            b.ForeColor = ForeOf(kind);
-            switch (kind)
-            {
-                case ButtonKind.Primary:
-                    b.BackColor = Accent;
-                    b.FlatAppearance.BorderColor = Accent;
-                    b.FlatAppearance.MouseOverBackColor = AccentDark;
-                    b.FlatAppearance.MouseDownBackColor = AccentDark;
-                    break;
-                case ButtonKind.Success:
-                    b.BackColor = Ok;
-                    b.FlatAppearance.BorderColor = Ok;
-                    b.FlatAppearance.MouseOverBackColor = Color.FromArgb(12, 100, 12);
-                    b.FlatAppearance.MouseDownBackColor = Color.FromArgb(12, 100, 12);
-                    break;
-                case ButtonKind.Danger:
-                    b.BackColor = Surface;
-                    b.FlatAppearance.BorderColor = Color.FromArgb(230, 170, 165);
-                    b.FlatAppearance.MouseOverBackColor = DangerSoft;
-                    b.FlatAppearance.MouseDownBackColor = DangerSoft;
-                    break;
-                case ButtonKind.Warn:
-                    b.BackColor = Surface;
-                    b.FlatAppearance.BorderColor = Color.FromArgb(230, 200, 150);
-                    b.FlatAppearance.MouseOverBackColor = WarnSoft;
-                    b.FlatAppearance.MouseDownBackColor = WarnSoft;
-                    break;
-                default:
-                    b.BackColor = Surface;
-                    b.FlatAppearance.BorderColor = Border;
-                    b.FlatAppearance.MouseOverBackColor = Hover;
-                    b.FlatAppearance.MouseDownBackColor = Hover;
-                    break;
-            }
         }
 
         // --- Otros controles ----------------------------------------------------

@@ -110,7 +110,6 @@ namespace Toolkit.App
                             "Fallo al cargar el modulo embebido " + name + ":" + Environment.NewLine + sb);
                     }
                 }
-                Emit(LogLevel.Debug, "Modulo cargado: " + name);
             }
 
             _modulesLoaded = true;

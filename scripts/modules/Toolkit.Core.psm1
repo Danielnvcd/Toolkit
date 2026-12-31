@@ -4,7 +4,7 @@
     Compatible con Windows PowerShell 5.1 (no requiere PowerShell 7).
 #>
 
-$script:Version      = '0.1.0'
+$script:Version      = '0.2.0'
 $script:Root         = 'C:\ProgramData\Toolkit'
 $script:LogPath      = $null
 $script:RollbackPath = $null
@@ -367,9 +367,10 @@ function Get-MachineInfo {
         if ($cv.PSObject.Properties.Name -contains 'UBR')            { $info.UBR = $cv.UBR }
     } catch { }
     try {
-        $info.IPv4 = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
-            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
-            Select-Object -ExpandProperty IPAddress)
+        # WMI y no Get-NetIPAddress: ese modulo tarda ~1 s en cargar.
+        $info.IPv4 = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop |
+            ForEach-Object { $_.IPAddress } |
+            Where-Object { $_ -match '^\d+(\.\d+){3}$' -and $_ -notlike '169.254.*' })
     } catch { }
     return [pscustomobject]$info
 }

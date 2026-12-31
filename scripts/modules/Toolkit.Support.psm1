@@ -57,7 +57,7 @@ function Get-SupportSummary {
     }
 
     try {
-        $cpu = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+        $cpu = Get-CimInstance Win32_Processor -Property Name, NumberOfCores, NumberOfLogicalProcessors -ErrorAction Stop | Select-Object -First 1
         $s.CPU = ('{0} ({1} nucleos / {2} hilos)' -f $cpu.Name.Trim(), $cpu.NumberOfCores, $cpu.NumberOfLogicalProcessors)
     } catch { }
     try {
@@ -80,10 +80,15 @@ function Get-SupportSummary {
         $s.BIOS = "$($b.SMBIOSBIOSVersion) ($($b.ReleaseDate.ToString('yyyy-MM-dd')))"
     } catch { }
     try {
-        $tpm = Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName Win32_Tpm -ErrorAction Stop
-        $s.TPM = if ($tpm) { "presente, v$($tpm.SpecVersion.Split(',')[0])" } else { 'no' }
+        # Por registro: la clase Win32_Tpm puede tardar 5 s en contestar. MSFT0101 = TPM 2.0;
+        # suele venir como ID compatible, porque el principal es el del fabricante.
+        $tpmId = "$(Get-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\TPM\Enum' -Name '0')"
+        $tpmIds = @($tpmId)
+        if ($tpmId) { foreach ($n in 'HardwareID', 'CompatibleIDs') { $tpmIds += @(Get-RegValue -Path "HKLM:\SYSTEM\CurrentControlSet\Enum\$tpmId" -Name $n) } }
+        $s.TPM = if (($tpmIds -join ' ') -match 'MSFT0101') { 'presente, v2.0' } elseif ($tpmId) { 'presente, v1.2' } else { 'no detectado' }
     } catch { $s.TPM = 'no detectado' }
-    try { $s.SecureBoot = if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'activo' } else { 'inactivo' } } catch { $s.SecureBoot = 'no disponible (BIOS legacy?)' }
+    $sb = Get-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
+    $s.SecureBoot = if ($sb -eq 1) { 'activo' } elseif ($null -ne $sb) { 'inactivo' } else { 'no disponible (BIOS legacy?)' }
     try {
         $s.Antivirus = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop |
                          ForEach-Object { $_.displayName })
@@ -105,6 +110,12 @@ function Get-SupportSummary {
     Write-Log ($fmt -f 'Antivirus', $(if ($s.Antivirus.Count) { $s.Antivirus -join ', ' } else { 'ninguno registrado' })) -Level INFO
     if ($s.RAM_LibreGB -lt 1)  { Write-Log '  ! Menos de 1 GB de RAM libre: el equipo ira lento; cerrar programas o reiniciar.' -Level WARN }
     foreach ($d in $s.Discos) { if ($d.LibrePct -lt 10) { Write-Log "  ! Disco $($d.Unidad) con menos del 10 % libre: usar 'Limpiar temporales'." -Level WARN } }
+
+    # Windows 10 dejo de recibir parches el 14-10-2025 (salvo LTSC o ESU de pago).
+    $edition = "$(Get-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'EditionID')"
+    if ([Environment]::OSVersion.Version.Build -lt 22000 -and $edition -notmatch 'EnterpriseS|Server') {
+        Write-Log '  ! Windows 10 esta fuera de soporte desde el 14-10-2025: sin parches de seguridad salvo con ESU. Planificar el paso a Windows 11.' -Level WARN
+    }
 
     return [pscustomobject]$s
 }
@@ -141,12 +152,13 @@ function Test-AudioSetup {
 
     # Puntos finales (altavoces / microfonos tal como los ve Windows)
     $endpoints = @()
-    try { $endpoints = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction Stop) } catch { }
+    try { $endpoints = @(Get-CimInstance Win32_PnPEntity -Filter "PNPClass='AudioEndpoint'" -ErrorAction Stop) } catch { }
     $active = @($endpoints | Where-Object { $_.Status -eq 'OK' })
     if ($endpoints.Count -gt 0) {
         Write-Log ("  Puntos finales de audio: {0} activos de {1}" -f $active.Count, $endpoints.Count) -Level INFO
-        foreach ($e in $active) { Write-Log ("    + {0}" -f $e.FriendlyName) -Level DEBUG }
-        $mics = @($active | Where-Object { $_.FriendlyName -match 'Micr|Mic|Headset|Auricular|Diadema|Input|Entrada' })
+        foreach ($e in $active) { Write-Log ("    + {0}" -f $e.Name) -Level DEBUG }
+        # {0.0.1.*} = captura y {0.0.0.*} = reproduccion: el nombre depende del idioma y de la marca.
+        $mics = @($active | Where-Object { $_.DeviceID -like '*{0.0.1.*' })
         if ($mics.Count -eq 0) {
             $issues += 'No hay ningun microfono activo (diadema desconectada o deshabilitada?)'
             Write-Log '  ! No se ve ningun microfono activo. Revisar que la diadema este conectada y habilitada en Sonido > Entrada.' -Level WARN
@@ -189,9 +201,10 @@ function Get-PrinterReport {
     try { $printers = @(Get-CimInstance Win32_Printer -ErrorAction Stop) } catch { }
     if ($printers.Count -eq 0) { Write-Log '  (no hay impresoras instaladas)' -Level INFO }
     $out = @()
+    $allJobs = @()
+    if ($printers.Count -gt 0) { try { $allJobs = @(Get-CimInstance Win32_PrintJob -ErrorAction Stop) } catch { } }
     foreach ($p in $printers) {
-        $jobs = 0
-        try { $jobs = @(Get-CimInstance Win32_PrintJob -ErrorAction Stop | Where-Object { $_.Name -like "$($p.Name),*" }).Count } catch { }
+        $jobs = @($allJobs | Where-Object { "$($_.Name)".StartsWith("$($p.Name),") }).Count
         $state = switch ($p.PrinterStatus) { 3 { 'Lista' } 4 { 'Imprimiendo' } 5 { 'Calentando' } 1 { 'Otro' } 2 { 'Desconocido' } 6 { 'Parada' } 7 { 'Sin conexion' } default { "estado $($p.PrinterStatus)" } }
         if ($p.WorkOffline) { $state = 'SIN CONEXION' }
         $flag = if ($p.Default) { '*' } else { ' ' }
@@ -212,17 +225,34 @@ function Get-UpdateStatus {
     $r = [ordered]@{ UltimoParche = $null; UltimoParcheFecha = $null; UltimaInstalacionOK = $null; ReinicioPendiente = $false; Motivos = @(); Servicio = $null }
 
     try {
-        $hf = Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
-        if ($hf) { $r.UltimoParche = $hf.HotFixID; $r.UltimoParcheFecha = $hf.InstalledOn.ToString('yyyy-MM-dd') }
+        # Historial de Windows Update: 0,3 s frente a los 5 s de Get-HotFix. Sin las
+        # firmas de Defender (varias al dia), que taparian el ultimo parche de verdad.
+        $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+        $total = [math]::Min($searcher.GetTotalHistoryCount(), 1000)
+        if ($total -gt 0) {
+            $h = @($searcher.QueryHistory(0, $total) | Where-Object {
+                    $_.Operation -eq 1 -and $_.ResultCode -in 2, 3 -and $_.Title -match 'KB\d+' -and $_.Title -notmatch 'KB(2267602|4052623|890830)\b' }) |
+                 Sort-Object Date -Descending | Select-Object -First 1
+            if ($h -and $h.Title -match 'KB\d+') {
+                $r.UltimoParche = $Matches[0]
+                $r.UltimoParcheFecha = $h.Date.ToLocalTime().ToString('yyyy-MM-dd')
+                $r.UltimaInstalacionOK = $h.Title
+            }
+        }
     } catch { }
-    $last = Get-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\Results\Install' -Name 'LastSuccessTime'
-    if ($last) { $r.UltimaInstalacionOK = $last }
+    if (-not $r.UltimoParche) {   # historial vacio: imagen recien desplegada o SoftwareDistribution borrada
+        try {
+            $hf = Get-HotFix -ErrorAction Stop | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
+            if ($hf) { $r.UltimoParche = $hf.HotFixID; $r.UltimoParcheFecha = $hf.InstalledOn.ToString('yyyy-MM-dd') }
+        } catch { }
+    }
 
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $r.Motivos += 'Component Based Servicing' }
     if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $r.Motivos += 'Windows Update' }
     $pfro = Get-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations'
-    if ($pfro) { $r.Motivos += 'Archivos pendientes de renombrar' }
     $r.ReinicioPendiente = ($r.Motivos.Count -gt 0)
+    # Edge, OneDrive y los antivirus dejan esto casi siempre: por si solo no es motivo para reiniciar.
+    if ($pfro -and -not $r.ReinicioPendiente) { Write-Log '  . Hay archivos que se renombraran en el proximo arranque (normal, no urge)' -Level DEBUG }
 
     $svc = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
     if ($svc) { $r.Servicio = "$($svc.Status) / $($svc.StartType)" }
@@ -248,20 +278,30 @@ function Get-TimeStatus {
     Write-Log ("  Hora local  : {0}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) -Level INFO
     Write-Log ("  Zona horaria: {0}" -f $tz) -Level INFO
     $svc = Get-Service -Name W32Time -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -ne 'Running') { Write-Log "  ! Servicio de hora (W32Time) esta $($svc.Status)" -Level WARN }
+    # Fuera de dominio Windows lo arranca y lo para solo: parado no es un fallo.
+    if ($svc -and $svc.Status -ne 'Running') { Write-Log "  . Servicio de hora (W32Time) esta $($svc.Status)" -Level INFO }
 
     $offset = $null; $source = $null
     try {
         $st = & w32tm.exe /query /status 2>&1 | Out-String
         if ($st -match '(?im)^\s*(Source|Origen)\s*:\s*(.+)$')                 { $source = $Matches[2].Trim() }
-        if ($st -match '(?im)^\s*(Phase Offset|Desplazamiento de fase)\s*:\s*([-\d\.,]+)s') { $offset = [double]($Matches[2] -replace ',', '.') }
+    } catch { }
+    try {
+        # Desfase REAL contra un servidor NTP. /query /status no lo da, y con el servicio parado ni responde.
+        $ntp = 'time.windows.com'
+        if ($source -match '^([A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+)') { $ntp = $Matches[1] }
+        $sc = & w32tm.exe /stripchart "/computer:$ntp" /samples:1 /dataonly 2>&1 | Out-String
+        if ($sc -match ',\s*([+-]\d+[\.,]\d+)s') {
+            $offset = [double]::Parse(($Matches[1] -replace ',', '.'), [Globalization.CultureInfo]::InvariantCulture)
+            if (-not $source) { $source = "$ntp (consultado ahora)" }
+        }
     } catch { }
     if ($source) { Write-Log ("  Fuente NTP  : {0}" -f $source) -Level $(if ($source -match 'Local CMOS|Free-running') { 'WARN' } else { 'INFO' }) }
     if ($null -ne $offset) {
         Write-Log ("  Desfase     : {0:N3} s" -f $offset) -Level $(if ([math]::Abs($offset) -gt 60) { 'ERROR' } elseif ([math]::Abs($offset) -gt 5) { 'WARN' } else { 'OK' })
         if ([math]::Abs($offset) -gt 60) { Write-Log '  x Mas de 1 minuto de desfase: usa "Sincronizar hora".' -Level ERROR }
     } else {
-        Write-Log '  ! No se pudo leer el desfase (equipo sin sincronizar nunca?). Usa "Sincronizar hora".' -Level WARN
+        Write-Log '  ! No se pudo medir el desfase: sin Internet o con el puerto UDP 123 cortado.' -Level WARN
     }
     return [pscustomobject]@{ Hora = (Get-Date); ZonaHoraria = $tz; Fuente = $source; DesfaseSeg = $offset }
 }
@@ -312,14 +352,15 @@ function Get-TopProcesses {
     param([int]$Top = 10)
 
     Write-Log 'PROCESOS QUE MAS CONSUMEN' -Level STEP
-    # CPU: dos muestras separadas 2 s (Get-Process solo da CPU acumulada).
+    # CPU: dos muestras separadas 1 s (Get-Process solo da CPU acumulada).
     $s1 = @{}; Get-Process | ForEach-Object { try { $s1[$_.Id] = $_.CPU } catch { } }
-    Start-Sleep -Seconds 2
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Seconds 1
     $cores = [Environment]::ProcessorCount
     $rows = @()
     foreach ($p in Get-Process) {
         $cpuPct = 0
-        try { if ($s1.ContainsKey($p.Id) -and $null -ne $p.CPU) { $cpuPct = [math]::Round(100 * ($p.CPU - $s1[$p.Id]) / 2 / $cores, 1) } } catch { }
+        try { if ($s1.ContainsKey($p.Id) -and $null -ne $p.CPU) { $cpuPct = [math]::Round(100 * ($p.CPU - $s1[$p.Id]) / $clock.Elapsed.TotalSeconds / $cores, 1) } } catch { }
         $rows += [pscustomobject]@{ Proceso = $p.ProcessName; PID = $p.Id; CpuPct = [math]::Max(0, $cpuPct); MemMB = [math]::Round($p.WorkingSet64 / 1MB); Titulo = $p.MainWindowTitle }
     }
     Write-Log '  Por CPU:' -Level INFO
@@ -372,14 +413,18 @@ function Repair-Network {
     try { Clear-DnsClientCache -ErrorAction Stop; Write-Log '  + Cache DNS vaciada' -Level OK } catch { & ipconfig.exe /flushdns | Out-Null; Write-Log '  + Cache DNS vaciada (ipconfig)' -Level OK }
     & ipconfig.exe /registerdns 2>&1 | Out-Null
 
+    # Solo los adaptadores conectados: "ipconfig /renew" a secas espera hasta un
+    # minuto por cada adaptador sin cable, y /release deja sin IP si el DHCP falla.
     $dhcp = @()
-    try { $dhcp = @(Get-NetIPInterface -AddressFamily IPv4 -Dhcp Enabled -ConnectionState Connected -ErrorAction Stop) } catch { }
+    try { $dhcp = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True AND DHCPEnabled=True' -ErrorAction Stop) } catch { }
     if ($dhcp.Count -gt 0) {
-        Write-Log ("  Renovando DHCP en: {0}" -f (($dhcp | ForEach-Object { $_.InterfaceAlias }) -join ', ')) -Level INFO
-        & ipconfig.exe /release 2>&1 | Out-Null
-        & ipconfig.exe /renew   2>&1 | Out-Null
-        Start-Sleep -Seconds 2
-        Write-Log '  + Direccion IP renovada' -Level OK
+        foreach ($c in $dhcp) {
+            Write-Log ("  Renovando DHCP en: {0}" -f $c.Description) -Level INFO
+            $rc = -1
+            try { $rc = [int](Invoke-CimMethod -InputObject $c -MethodName RenewDHCPLease -ErrorAction Stop).ReturnValue } catch { }
+            if ($rc -in 0, 1) { Write-Log '  + Direccion IP renovada' -Level OK }
+            else { Write-Log "  ! El servidor DHCP no renovo la direccion (codigo $rc)" -Level WARN }
+        }
     } else {
         Write-Log '  = Sin interfaces DHCP conectadas (IP fija o sin cable): no se renueva' -Level DEBUG
     }
@@ -395,12 +440,11 @@ function Repair-Network {
 
     # Comprobacion final
     $ok = $true
-    $gw = $null
-    try { $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1).NextHop } catch { }
+    $gw = (Get-DefaultGateway).NextHop
     if ($gw) {
         $p = Test-Connection -ComputerName $gw -Count 2 -Quiet -ErrorAction SilentlyContinue
-        Write-Log ("  {0} Puerta de enlace {1}: {2}" -f $(if ($p) { '+' } else { 'x' }), $gw, $(if ($p) { 'responde' } else { 'NO responde' })) -Level $(if ($p) { 'OK' } else { 'ERROR' })
-        if (-not $p) { $ok = $false }
+        # Muchos routers no contestan al ping: por si solo es un aviso, decide la salida a Internet.
+        Write-Log ("  {0} Puerta de enlace {1}: {2}" -f $(if ($p) { '+' } else { '!' }), $gw, $(if ($p) { 'responde' } else { 'no contesta al ping' })) -Level $(if ($p) { 'OK' } else { 'WARN' })
     } else { Write-Log '  x Sin puerta de enlace: el equipo no tiene red (cable/Wi-Fi?)' -Level ERROR; $ok = $false }
     try {
         $null = [Net.Dns]::GetHostAddresses('www.microsoft.com')
@@ -474,10 +518,20 @@ function Sync-SystemTime {
     $before = Get-Date
     $out = & w32tm.exe /resync /force 2>&1 | Out-String
     $ok = ($out -match 'correctamente|successfully|completed')
+    $domain = $false
+    try { $domain = [bool](Get-CimInstance Win32_ComputerSystem -Property PartOfDomain -ErrorAction Stop).PartOfDomain } catch { }
+    if (-not $ok -and -not $domain) {
+        # En dominio manda el controlador; fuera, se configura un servidor y se repite.
+        Write-Log '  . No respondio la fuente configurada: se usa time.windows.com y se reintenta' -Level INFO
+        & w32tm.exe /config '/manualpeerlist:time.windows.com,0x9 pool.ntp.org,0x9' /syncfromflags:manual /update 2>&1 | Out-Null
+        Start-Sleep -Seconds 3
+        $out = & w32tm.exe /resync /rediscover 2>&1 | Out-String
+        $ok = ($out -match 'correctamente|successfully|completed')
+    }
     if ($ok) { Write-Log ("  + Hora sincronizada. Antes: {0}  Ahora: {1}" -f $before.ToString('HH:mm:ss'), (Get-Date).ToString('HH:mm:ss')) -Level OK }
     else {
         Write-Log ("  x w32tm: {0}" -f $out.Trim()) -Level ERROR
-        Write-Log '  Si el equipo no esta en dominio, prueba: w32tm /config /manualpeerlist:time.windows.com /syncfromflags:manual /update' -Level INFO
+        if ($domain) { Write-Log '  Equipo en dominio: la hora la da el controlador. Revisa que haya red con el.' -Level INFO }
     }
     Get-TimeStatus | Out-Null
     return $ok
@@ -500,16 +554,27 @@ function Clear-TempFiles {
 
     $bytes = 0L; $count = 0; $locked = 0
     foreach ($t in $targets) {
-        $files = @(Get-ChildItem -LiteralPath $t -File -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff })
         $freed = 0L; $n = 0
-        foreach ($f in $files) {
-            try { $len = $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len; $n++ } catch { $locked++ }
+        # Recorrido con .NET (Get-ChildItem -Recurse tarda minutos con miles de
+        # archivos) y SIN entrar en enlaces: uno dentro de Temp puede apuntar a
+        # los documentos del usuario.
+        $dirs = New-Object System.Collections.Generic.List[IO.DirectoryInfo]
+        $dirs.Add((New-Object IO.DirectoryInfo $t))
+        for ($i = 0; $i -lt $dirs.Count; $i++) {
+            try {
+                foreach ($sub in $dirs[$i].GetDirectories()) { if (-not ($sub.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $dirs.Add($sub) } }
+                foreach ($f in $dirs[$i].GetFiles()) {
+                    if ($f.LastWriteTime -ge $cutoff) { continue }
+                    try {
+                        $len = $f.Length
+                        if ($f.IsReadOnly) { $f.IsReadOnly = $false }
+                        $f.Delete(); $freed += $len; $n++
+                    } catch { $locked++ }
+                }
+            } catch { }
         }
-        # Carpetas que quedaron vacias
-        Get-ChildItem -LiteralPath $t -Directory -Recurse -Force -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending |
-            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | Select-Object -First 1) } |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+        # Carpetas antiguas que quedaron vacias, de dentro afuera (Delete falla si tienen algo).
+        for ($i = $dirs.Count - 1; $i -ge 1; $i--) { if ($dirs[$i].CreationTime -lt $cutoff) { try { $dirs[$i].Delete() } catch { } } }
         if ($n -gt 0) { Write-Log ("  + {0,-55} {1,4} archivos, {2,7:N1} MB" -f $t, $n, ($freed / 1MB)) -Level OK }
         $bytes += $freed; $count += $n
     }
@@ -580,45 +645,78 @@ function Set-NoSleepPower {
 }
 
 function Start-UpdateScan {
-    <# Pide a Windows Update que busque e instale. No bloquea: el progreso se ve en Configuracion. #>
+    <#
+        Busca actualizaciones y dice cuales faltan; despues pide a Windows que las
+        instale. La busqueda usa la API de Windows Update: las ordenes sueltas de
+        UsoClient (StartScan, StartInstall) ya no hacen nada en Windows 11.
+    #>
     [CmdletBinding()]
-    param()
+    param([int]$TimeoutSeconds = 240)
     Write-Log 'BUSCAR ACTUALIZACIONES' -Level STEP
     $svc = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
     if ($svc -and $svc.StartType -eq 'Disabled') { Set-Service wuauserv -StartupType Manual; Write-Log '  (wuauserv estaba deshabilitado: puesto en Manual)' -Level WARN }
+
+    Write-Log '  Preguntando a Windows Update (1-3 min)...' -Level INFO
+    # En otro proceso: asi Cancelar funciona y una busqueda colgada no bloquea el toolkit.
+    $job = Start-Job -ScriptBlock {
+        $s = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+        foreach ($u in $s.Search('IsInstalled=0 and IsHidden=0').Updates) { "$($u.Title)" }
+    }
+    $titles = @(); $err = $null
+    try {
+        if (-not (Wait-Job $job -Timeout $TimeoutSeconds)) { $err = "sin respuesta en $TimeoutSeconds s" }
+        else { try { $titles = @(Receive-Job $job -ErrorAction Stop) } catch { $err = $_.Exception.Message } }
+    } finally { Remove-Job $job -Force -ErrorAction SilentlyContinue }
+
+    if ($err) {
+        Write-Log "  x La busqueda fallo: $err" -Level ERROR
+        Write-Log '  Revisa la conexion o el proxy; si se repite, usa "Reparar archivos del sistema".' -Level INFO
+        return $false
+    }
+    if ($titles.Count -eq 0) { Write-Log '  + El equipo esta al dia' -Level OK; return $true }
+    Write-Log ("  {0} actualizacion(es) pendiente(s):" -f $titles.Count) -Level WARN
+    foreach ($t in $titles) { Write-Log "    - $t" -Level INFO }
+
     $uso = Join-Path $env:SystemRoot 'System32\UsoClient.exe'
-    if (-not (Test-Path $uso)) { Write-Log '  x UsoClient.exe no existe en este Windows' -Level ERROR; return $false }
-    foreach ($a in 'StartScan', 'StartDownload', 'StartInstall') { Start-Process -FilePath $uso -ArgumentList $a -WindowStyle Hidden -Wait }
-    Write-Log '  + Busqueda, descarga e instalacion solicitadas. Ver progreso en Configuracion > Windows Update.' -Level OK
+    if (Test-Path $uso) { try { Start-Process -FilePath $uso -ArgumentList 'StartInteractiveScan' -WindowStyle Hidden } catch { } }
+    if (-not (Test-IsSystem)) { try { Start-Process 'ms-settings:windowsupdate' } catch { } }
+    Write-Log '  + Se abre Windows Update: alli se descargan e instalan. Si no empieza solo, pulsa "Descargar e instalar".' -Level OK
     return $true
+}
+
+function Invoke-SfcScan {
+    <# sfc /scannow. Devuelve 'ok', 'reparado' o 'fallo'. #>
+    Write-Log '  sfc /scannow (5-20 min, no cierres la ventana)...' -Level INFO
+    # La salida de sfc es UTF-16 con caracteres nulos entre letras: se limpian.
+    $txt = ((& sfc.exe /scannow 2>&1 | Out-String) -replace "`0", '')
+    if ($txt -match 'did not find any|no encontr. ning')                    { Write-Log '  + SFC: sin archivos danados' -Level OK; return 'ok' }
+    if ($txt -match 'successfully repaired|repar. correctamente|reparado correctamente') { Write-Log '  + SFC: habia archivos danados y se han reparado' -Level OK; return 'reparado' }
+    $last = $txt -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '%' } | Select-Object -Last 1
+    Write-Log "  ! SFC no pudo repararlo todo: $("$last".Trim())" -Level WARN
+    return 'fallo'
 }
 
 function Repair-SystemFiles {
     <#
-        sfc /scannow: repara archivos de sistema corruptos. Tarda entre 5 y 20
-        minutos. Si SFC no puede, el siguiente paso es DISM /RestoreHealth
-        (-Dism), que tarda aun mas y necesita Internet.
+        sfc /scannow y, solo si no puede, DISM /RestoreHealth (repara el almacen del
+        que SFC saca las copias buenas; necesita Internet) y SFC otra vez. Un
+        equipo sano no paga los 10-30 min de DISM. -Dism lo fuerza desde el principio.
     #>
     [CmdletBinding()]
     param([switch]$Dism)
 
     Write-Log 'REPARAR ARCHIVOS DEL SISTEMA' -Level STEP
-    if ($Dism) {
+    $r = if ($Dism) { 'fallo' } else { Invoke-SfcScan }
+    if ($r -eq 'fallo') {
         Write-Log '  DISM /Online /Cleanup-Image /RestoreHealth (10-30 min)...' -Level INFO
-        $d = & DISM.exe /Online /Cleanup-Image /RestoreHealth 2>&1 | Out-String
-        $line = ($d -split "`r?`n" | Where-Object { $_ -match 'correctamente|successfully|Error|error' } | Select-Object -Last 1)
-        Write-Log "  DISM: $line" -Level $(if ($line -match 'correctamente|successfully') { 'OK' } else { 'WARN' })
+        $null = & DISM.exe /Online /Cleanup-Image /RestoreHealth 2>&1
+        $code = $LASTEXITCODE
+        if ($code -in 0, 3010) { Write-Log '  + DISM: almacen de componentes reparado' -Level OK }
+        else { Write-Log ("  x DISM fallo (0x{0:X8}). Detalle en C:\Windows\Logs\DISM\dism.log" -f $code) -Level ERROR }
+        $r = Invoke-SfcScan
     }
-    Write-Log '  sfc /scannow (5-20 min, no cierres la ventana)...' -Level INFO
-    # La salida de sfc es UTF-16 con caracteres nulos entre letras: se limpian.
-    $raw = & sfc.exe /scannow 2>&1 | Out-String
-    $txt = ($raw -replace "`0", '')
-    $summary = ($txt -split "`r?`n" | Where-Object { $_ -match 'integrity|integridad' } | Select-Object -Last 1)
-    if (-not $summary) { $summary = ($txt -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) }
-    $ok = ($summary -match 'did not find|no encontr|successfully repaired|reparado correctamente')
-    Write-Log "  SFC: $($summary.Trim())" -Level $(if ($ok) { 'OK' } else { 'WARN' })
-    if (-not $ok) { Write-Log '  Detalle en C:\Windows\Logs\CBS\CBS.log. Si SFC no pudo reparar, ejecuta con DISM y repite.' -Level INFO }
-    return $ok
+    if ($r -eq 'fallo') { Write-Log '  x Siguen quedando archivos danados. Detalle en C:\Windows\Logs\CBS\CBS.log. Lo siguiente es una reparacion con el instalador de Windows.' -Level ERROR }
+    return ($r -ne 'fallo')
 }
 
 #endregion
@@ -684,7 +782,8 @@ function Get-AntivirusStatus {
 
     # Una directiva de grupo / Intune que apague Defender no se revierte desde aqui.
     $pol = Get-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' -Name 'DisableAntiSpyware'
-    if ($pol -eq 1) { $r.PorDirectiva = $true }
+    # Los Windows actuales ignoran esa clave: solo cuenta si Defender esta parado de verdad.
+    if ($pol -eq 1 -and -not $r.TiempoRealActivo) { $r.PorDirectiva = $true }
 
     if (-not $Quiet) {
         Write-Log 'ANTIVIRUS' -Level STEP
@@ -874,13 +973,18 @@ function Get-SupportReportData {
     }
 
     try {
-        $d.Red = @(Get-NetIPConfiguration -ErrorAction Stop | ForEach-Object {
+        # WMI y no Get-NetIPConfiguration, que tarda mas de 6 s.
+        $nics = @(Get-PhysicalAdapter)
+        $d.Red = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop | ForEach-Object {
+            $c = $_
+            $nic = $nics | Where-Object { $_ -and $_.InterfaceIndex -eq $c.InterfaceIndex } | Select-Object -First 1
+            $v4  = { param($l) (@($l | Where-Object { $_ -match '^\d+(\.\d+){3}$' }) -join ', ') }
             [pscustomobject]@{
-                Adaptador = $_.InterfaceAlias
-                Estado    = $_.NetAdapter.Status
-                IPv4      = ($_.IPv4Address.IPAddress -join ', ')
-                Puerta    = $_.IPv4DefaultGateway.NextHop
-                DNS       = (($_.DNSServer | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { $_.ServerAddresses }) -join ', ')
+                Adaptador = $(if ($nic) { $nic.Name } else { $c.Description })
+                Estado    = $(if ($nic) { $nic.Status } else { 'Up' })
+                IPv4      = (& $v4 $c.IPAddress)
+                Puerta    = (& $v4 $c.DefaultIPGateway)
+                DNS       = (& $v4 $c.DNSServerSearchOrder)
             }
         })
     } catch { }

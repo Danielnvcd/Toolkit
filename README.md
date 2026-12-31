@@ -9,16 +9,24 @@ Utilidad portable para Windows 10/11 que junta en una sola ventana las tareas de
 | **Aplicaciones** | Instala, reinstala y desinstala en silencio desde un catálogo (MSI, EXE o ZIP, con SHA-256 obligatorio) |
 | **Red** | Latencia, jitter, pérdida, DNS, puertos TCP, TLS, MTU y proxy |
 | **Firewall** | Dice si una conexión la corta el firewall y qué regla; pausa de 5 min con reactivación automática; bloquear programas; filtro web por categorías |
-| **Soporte** | Diagnósticos de un clic, reparaciones rápidas (red, audio, impresión, hora, temporales, SFC…), antivirus e informe PDF para el ticket |
+| **Soporte** | Diagnósticos de un clic, reparaciones rápidas (red, audio, impresión, hora, temporales, SFC…), antivirus e informe PDF para el ticket. Ordenado por problema |
+| **Carpetas compartidas** | Olvida contraseñas guardadas y desconecta a quien sigue dentro |
 | **Usuarios** | Cuentas locales: crear, cambiar o quitar contraseña, habilitar, deshabilitar y eliminar |
 
 ## Empezar
 
 1. Copia `Toolkit.exe` al equipo (o ejecútalo desde el USB) y haz doble clic. Pide permisos de administrador.
-2. Pulsa primero **Auditar** / **Comprobar instaladas**: no cambian nada, solo muestran el estado.
+2. Pulsa primero **Revisar** / **Comprobar instaladas**: no cambian nada, solo muestran el estado.
 3. Luego aplica lo que haga falta. Todo queda en el log de la ventana y en `C:\ProgramData\Toolkit\logs\`.
 
 **Revertir** (pestaña Ubicación) deshace los cambios de registro del toolkit. Las instalaciones, las cuentas y los bloqueos del firewall no se revierten desde ahí: se quitan desde su propia página.
+
+### Quité el acceso a una carpeta compartida y sigue entrando
+
+En la página **Carpetas compartidas**:
+
+- En el equipo **que entra**: *Olvidar...*, marca el servidor. Borra la contraseña guardada (`cmdkey`), las unidades y las conexiones abiertas del usuario con el escritorio abierto, aunque el toolkit se eleve con otra cuenta. No toca credenciales de Office, Git ni escritorio remoto.
+- En el equipo **que comparte**: quita el permiso, mira *Ver conectados* y pulsa *Desconectar a todos*; una sesión abierta conserva los permisos antiguos hasta que se cierra.
 
 ## Línea de comandos
 

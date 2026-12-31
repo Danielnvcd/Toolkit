@@ -36,21 +36,41 @@ function Measure-PingQuality {
         [int]$IntervalMs = 100
     )
 
-    $rtts   = New-Object System.Collections.ArrayList
-    $lost   = 0
-    $ping   = New-Object System.Net.NetworkInformation.Ping
-    $buffer = New-Object byte[] 32
+    return Measure-PingQualityBatch -Targets @($Target) -Count $Count -TimeoutMs $TimeoutMs -IntervalMs $IntervalMs
+}
 
+function Measure-PingQualityBatch {
+    <# Igual que Measure-PingQuality pero con todos los destinos A LA VEZ: cuatro tardan lo mismo que uno. #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string[]]$Targets,
+        [int]$Count = 50,
+        [int]$TimeoutMs = 1000,
+        [int]$IntervalMs = 100
+    )
+
+    $buffer = New-Object byte[] 32
+    $items = @(foreach ($t in $Targets) {
+        # Se resuelve una sola vez: si no, cada paquete volveria a pasar por el DNS.
+        $addr = $null
+        try { $addr = [Net.Dns]::GetHostAddresses($t) | Sort-Object { $_.AddressFamily -ne 'InterNetwork' } | Select-Object -First 1 } catch { }
+        [pscustomobject]@{ Target = $t; Address = $addr; Ping = (New-Object System.Net.NetworkInformation.Ping); Rtts = (New-Object System.Collections.ArrayList); Lost = 0; Task = $null }
+    })
     for ($i = 0; $i -lt $Count; $i++) {
-        try {
-            $r = $ping.Send($Target, $TimeoutMs, $buffer)
-            if ($r.Status -eq 'Success') { $null = $rtts.Add([double]$r.RoundtripTime) } else { $lost++ }
-        } catch {
-            $lost++
+        foreach ($it in $items) { $it.Task = $(if ($it.Address) { $it.Ping.SendPingAsync($it.Address, $TimeoutMs, $buffer) } else { $null }) }
+        foreach ($it in $items) {
+            $reply = $null
+            if ($it.Task) { try { $reply = $it.Task.GetAwaiter().GetResult() } catch { } }
+            if ($reply -and $reply.Status -eq 'Success') { $null = $it.Rtts.Add([double]$reply.RoundtripTime) } else { $it.Lost++ }
         }
+        if (@($items | Where-Object { $_.Address }).Count -eq 0) { foreach ($it in $items) { $it.Lost = $Count }; break }
         if ($IntervalMs -gt 0 -and $i -lt ($Count - 1)) { Start-Sleep -Milliseconds $IntervalMs }
     }
-    $ping.Dispose()
+    foreach ($it in $items) { $it.Ping.Dispose(); Get-PingVerdict -Target $it.Target -Count $Count -Rtts $it.Rtts -Lost $it.Lost }
+}
+
+function Get-PingVerdict {
+    param([string]$Target, [int]$Count, $Rtts, [int]$Lost)
 
     $result = [ordered]@{
         Target     = $Target
@@ -172,16 +192,21 @@ function Get-PathMtu {
     $best    = 0
 
     try {
+        # Lo normal es que pase el tamano maximo: se prueba primero. Y si no pasa ni
+        # el minimo, es que el destino no contesta: no se insiste.
+        $first = @($High, $Low)
         while ($Low -le $High) {
-            $mid    = [int](($Low + $High) / 2)
+            $mid = if ($first.Count) { $first[0] } else { [int][math]::Floor(($Low + $High) / 2) }
+            $isLowProbe = ($first.Count -eq 1)
+            $first = @($first | Select-Object -Skip 1)
             $buffer = New-Object byte[] $mid
             $ok = $false
             try {
-                $r  = $ping.Send($Target, 2000, $buffer, $options)
+                $r  = $ping.Send($Target, 1000, $buffer, $options)
                 $ok = ($r.Status -eq 'Success')
             } catch { $ok = $false }
 
-            if ($ok) { $best = $mid; $Low = $mid + 1 } else { $High = $mid - 1 }
+            if ($ok) { $best = $mid; $Low = $mid + 1 } elseif ($isLowProbe) { break } else { $High = $mid - 1 }
         }
     } finally {
         $ping.Dispose()
@@ -304,7 +329,9 @@ function Test-TlsEndpoint {
 
         $callback = [Net.Security.RemoteCertificateValidationCallback] { param($s, $c, $ch, $e) return $true }
         $ssl = New-Object Net.Security.SslStream($client.GetStream(), $false, $callback)
-        $ssl.AuthenticateAsClient($ComputerName)
+        $client.ReceiveTimeout = $client.SendTimeout = $TimeoutMs
+        # TLS 1.2 explicito: por defecto PowerShell 5.1 puede ofrecer TLS 1.0, que ya nadie acepta.
+        $ssl.AuthenticateAsClient($ComputerName, $null, [Security.Authentication.SslProtocols]::Tls12, $false)
 
         $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2($ssl.RemoteCertificate)
         $out.Success   = $true
@@ -354,7 +381,7 @@ function Invoke-NetworkDiagnostic {
     $report.Adapter = Get-ActiveAdapter
     if ($report.Adapter) {
         Write-Log ("  {0} | {1} | {2}" -f $report.Adapter.Name, $report.Adapter.LinkSpeed,
-                   $(if ($report.Adapter.IsWireless) { "WiFi $($report.Adapter.SignalPct)%" } else { 'Cable' })) -Level INFO
+                   $(if ($report.Adapter.IsWireless) { $(if ($null -ne $report.Adapter.SignalPct) { "WiFi $($report.Adapter.SignalPct)%" } else { 'WiFi (senal no disponible)' }) } else { 'Cable' })) -Level INFO
         if ($report.Adapter.IsWireless) {
             Write-Log '  ! Puesto en WiFi. Para VoIP, el cable siempre es preferible.' -Level WARN
         }
@@ -380,8 +407,10 @@ function Invoke-NetworkDiagnostic {
 
     # --- Latencia / jitter / perdida ---
     Write-Log "Calidad de enlace ($PingCount paquetes por destino)..." -Level INFO
-    foreach ($t in @($NetworkConfig.pingTargets)) {
-        $q = Measure-PingQuality -Target $t.host -Count $PingCount
+    $targets = @($NetworkConfig.pingTargets | Where-Object { $_ })
+    $quality = @(if ($targets.Count) { Measure-PingQualityBatch -Targets @($targets | ForEach-Object { $_.host }) -Count $PingCount })
+    for ($i = 0; $i -lt $targets.Count; $i++) {
+        $t = $targets[$i]; $q = $quality[$i]
         $q | Add-Member -NotePropertyName 'Label' -NotePropertyValue $t.label -Force
         $report.Ping += $q
         Write-Log ("  {0,-24} avg {1,6} ms | jitter {2,5} ms | perdida {3,5}%  [{4}]" -f `
@@ -459,7 +488,7 @@ function Show-NetworkSummary {
     foreach ($p in $Report.Ping)     { if ($p.Verdict -ne 'OK') { $problems += "Enlace a $($p.Label): avg $($p.AvgMs) ms, jitter $($p.JitterMs) ms, perdida $($p.LossPct)%" } }
     foreach ($d in $Report.Dns)      { if ($d.Verdict -ne 'OK') { $problems += "DNS $($d.Name): $($d.TimeMs) ms" } }
     foreach ($t in $Report.TcpPorts) { if (-not $t.Open)        { $problems += "Puerto cerrado: $($t.Target) ($($t.Label))" } }
-    if ($Report.Adapter -and $Report.Adapter.IsWireless) { $problems += "Puesto en WiFi (senal $($Report.Adapter.SignalPct)%)" }
+    if ($Report.Adapter -and $Report.Adapter.IsWireless) { $problems += "Puesto en WiFi$(if ($null -ne $Report.Adapter.SignalPct) { " (senal $($Report.Adapter.SignalPct)%)" })" }
     if ($Report.Mtu -and $Report.Mtu.Mtu -and $Report.Mtu.Mtu -lt 1500) { $problems += "MTU reducida: $($Report.Mtu.Mtu)" }
 
     if ($problems.Count -gt 0) {
@@ -472,7 +501,7 @@ function Show-NetworkSummary {
 #endregion
 
 Export-ModuleMember -Function @(
-    'Measure-PingQuality', 'Measure-DnsResolution', 'Test-TcpPort', 'Get-PathMtu',
+    'Measure-PingQuality', 'Measure-PingQualityBatch', 'Measure-DnsResolution', 'Test-TcpPort', 'Get-PathMtu',
     'Get-ActiveAdapter', 'Get-ProxyState', 'Test-TlsEndpoint',
     'Invoke-NetworkDiagnostic', 'Show-NetworkSummary'
 )
