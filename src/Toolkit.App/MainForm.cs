@@ -1716,7 +1716,17 @@ namespace Toolkit.App
         private async void ActivateLocation()
         {
             var code = await Execute("location", reportOnly: false);
-            if (code != 0 && code != Program.ExitRebootNeeded) return;   // cancelado o fallo: ya se avisó
+            if (code == Program.ExitRebootNeeded)
+            {
+                if (Dialogs.Confirm(this, "Hay que reiniciar el equipo",
+                    "La ubicación quedó configurada, pero el servicio de Windows está atascado y no se pudo levantar.\n\n" +
+                    "Al volver, pulsa Comprobar check-in Zoho. Si reinicias ahora, el usuario tendrá 60 segundos para guardar; " +
+                    "se puede parar con Cancelar reinicio, en Soporte.",
+                    "Reiniciar en 60 s", danger: true, cancelText: "Más tarde"))
+                    await RunSupport("Reiniciar equipo", "Restart-ComputerDelayed -Seconds 60 | Out-Null");
+                return;
+            }
+            if (code != 0) return;   // cancelado o fallo: ya se avisó
 
             Append(LogLevel.Info, "");
             Append(LogLevel.Info, "Ubicación activada. Comprobando ahora que el check-in de Zoho funciona...");

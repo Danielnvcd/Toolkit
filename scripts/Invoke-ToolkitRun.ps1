@@ -151,7 +151,19 @@ function Invoke-ModuleLocation {
         Write-Log 'Verificacion contra la API de geolocalizacion...' -Level INFO
         # -GetPosition (GUI) fuerza coordenadas reales aunque el catalogo diga que no.
         $api = Test-LocationApi -GetPosition:($GetPosition -or [bool]$config.location.getPosition) -MaxAccuracyMeters $maxAccuracy
-        if ($api.ApiAvailable -and $api.LocationStatus -in @('Disabled', 'NotAvailable')) {
+        $bad = @('Disabled', 'NotAvailable', 'NoResponde')
+        # Todo bien escrito y aun asi no responde: el servicio esta colgado o con datos viejos.
+        if (-not $ReportOnly -and -not (Test-RebootPendingFlag) -and $api.LocationStatus -in $bad) {
+            Write-Log 'La ubicacion no responde: se reinicia el servicio y se vuelve a probar...' -Level INFO
+            if (Restart-LocationService) {
+                $api = Test-LocationApi -GetPosition:($GetPosition -or [bool]$config.location.getPosition) -MaxAccuracyMeters $maxAccuracy
+                if ($api.LocationStatus -eq 'NoResponde') { Set-RebootPending }
+            }
+        }
+        if (Test-RebootPendingFlag) {
+            Add-Result -Module 'Location' -Task 'Verificacion API' -Status 'AVISO' `
+                       -Message 'Pendiente de reiniciar el equipo' -Detail $api
+        } elseif ($api.LocationStatus -in $bad) {
             Add-Result -Module 'Location' -Task 'Verificacion API' -Status 'FALLO' `
                        -Message "API en estado $($api.LocationStatus)" -Detail $api
         } else {

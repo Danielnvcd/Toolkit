@@ -341,8 +341,9 @@ function Clear-SavedShareAccess {
             Write-Log '  ! Queda una conexion abierta y el toolkit se esta ejecutando desde la red: copialo al disco y repite.' -Level WARN
         } else {
             Write-Log '  . Queda una conexion abierta: reiniciando el servicio Estacion de trabajo...' -Level INFO
-            try { Restart-Service -Name LanmanWorkstation -Force -ErrorAction Stop; Write-Log '  + Conexiones de red cerradas' -Level OK }
-            catch { Write-Log "  ! No se pudo reiniciar el servicio: $($_.Exception.Message)" -Level WARN }
+            $x = Restart-ServiceSafe -Name LanmanWorkstation -NoKill
+            if ($x.Ok) { Write-Log '  + Conexiones de red cerradas' -Level OK }
+            else { Write-Log "  ! No se pudo reiniciar el servicio: $($x.Message)" -Level WARN }
             $left = @(& $live)
         }
     }

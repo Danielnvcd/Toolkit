@@ -465,9 +465,9 @@ function Restart-SupportService {
     Write-Log ("  Reiniciando {0} ({1})..." -f $svc.DisplayName, $Name) -Level INFO
     try {
         if ($svc.StartType -eq 'Disabled') { Set-Service -Name $Name -StartupType Manual -ErrorAction Stop; Write-Log '    (estaba deshabilitado: puesto en Manual)' -Level WARN }
-        Restart-Service -Name $Name -Force -ErrorAction Stop
-        $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds($TimeoutSeconds))
-        Write-Log "  + $($svc.DisplayName) en ejecucion" -Level OK
+        $r = Restart-ServiceSafe -Name $Name -TimeoutSeconds $TimeoutSeconds
+        if (-not $r.Ok) { throw "$($r.Message)$(if ($r.Stuck) { '. Reinicia el equipo' })" }
+        Write-Log "  + $($svc.DisplayName) en ejecucion$(if ($r.Forced) { ' (estaba atascado)' })" -Level OK
         return $true
     } catch {
         Write-Log "  x No se pudo reiniciar $Name : $($_.Exception.Message)" -Level ERROR
@@ -493,15 +493,18 @@ function Clear-PrintQueue {
     Write-Log 'LIMPIAR COLA DE IMPRESION' -Level STEP
     $dir = Join-Path $env:SystemRoot 'System32\spool\PRINTERS'
     try {
-        Stop-Service -Name Spooler -Force -ErrorAction Stop
-        (Get-Service Spooler).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+        foreach ($n in @((Get-Service Spooler).DependentServices | Where-Object { "$($_.Status)" -ne 'Stopped' } | ForEach-Object { $_.Name }) + 'Spooler') {
+            $r = Set-ServiceState -Name $n -State Stopped
+            if (-not $r.Ok) { throw "No se pudo parar $n : $($r.Message)" }
+        }
         $files = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)
         $files | Remove-Item -Force -ErrorAction SilentlyContinue
         Write-Log ("  + {0} archivo(s) de cola eliminados" -f $files.Count) -Level OK
     } catch {
         Write-Log "  x $($_.Exception.Message)" -Level ERROR
     } finally {
-        try { Start-Service -Name Spooler -ErrorAction Stop; Write-Log '  + Spooler arrancado' -Level OK } catch { Write-Log "  x No arranca el Spooler: $($_.Exception.Message)" -Level ERROR }
+        $r = Set-ServiceState -Name Spooler -State Running
+        if ($r.Ok) { Write-Log '  + Spooler arrancado' -Level OK } else { Write-Log "  x No arranca el Spooler: $($r.Message)" -Level ERROR }
     }
 }
 
@@ -512,7 +515,7 @@ function Sync-SystemTime {
     Write-Log 'SINCRONIZAR HORA' -Level STEP
     $svc = Get-Service -Name W32Time -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Running') {
-        try { if ($svc.StartType -eq 'Disabled') { Set-Service W32Time -StartupType Manual }; Start-Service W32Time -ErrorAction Stop; Write-Log '  + Servicio W32Time arrancado' -Level OK }
+        try { if ($svc.StartType -eq 'Disabled') { Set-Service W32Time -StartupType Manual }; $r = Set-ServiceState -Name W32Time -State Running; if (-not $r.Ok) { throw $r.Message }; Write-Log '  + Servicio W32Time arrancado' -Level OK }
         catch { Write-Log "  x No arranca W32Time: $($_.Exception.Message)" -Level ERROR; return $false }
     }
     $before = Get-Date

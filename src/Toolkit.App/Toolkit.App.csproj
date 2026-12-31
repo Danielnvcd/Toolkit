@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <!-- Identidad de la app: Propiedades > Detalles del exe, dialogo Acerca de y ayuda de consola. -->
     <Authors>danielnvcd</Authors>
     <Company>danielnvcd</Company>

@@ -5,7 +5,7 @@ Utilidad portable para Windows 10/11 que junta en una sola ventana las tareas de
 | Página | Qué hace |
 |---|---|
 | **Alta de puesto** | Deja un equipo nuevo listo en un clic: ubicación, micrófono y cámara, no suspender, hora NTP, apps del catálogo, check-in de Zoho e informe PDF |
-| **Ubicación** | Activa la ubicación de Windows para todos los usuarios y navegadores, **sin reiniciar**, y comprueba que el check-in de Zoho funcionará |
+| **Ubicación** | Activa la ubicación de Windows para todos los usuarios y navegadores, normalmente **sin reiniciar** (si el servicio está atascado intenta levantarlo, y solo si no puede pide reiniciar), y comprueba que el check-in de Zoho funcionará |
 | **Aplicaciones** | Instala, reinstala y desinstala en silencio desde un catálogo (MSI, EXE o ZIP, con SHA-256 obligatorio) |
 | **Red** | Latencia, jitter, pérdida, DNS, puertos TCP, TLS, MTU y proxy |
 | **Firewall** | Dice si una conexión la corta el firewall y qué regla; pausa de 5 min con reactivación automática; bloquear programas; filtro web por categorías |

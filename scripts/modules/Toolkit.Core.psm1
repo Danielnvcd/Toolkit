@@ -4,7 +4,7 @@
     Compatible con Windows PowerShell 5.1 (no requiere PowerShell 7).
 #>
 
-$script:Version      = '0.2.0'
+$script:Version      = '0.2.1'
 $script:Root         = 'C:\ProgramData\Toolkit'
 $script:LogPath      = $null
 $script:RollbackPath = $null
@@ -453,6 +453,126 @@ function Set-RebootPending {
     $script:RebootPending = $true
 }
 
+function Get-ServiceFact {
+    <# Estado y proceso de un servicio. $null si no existe. #>
+    param([Parameter(Mandatory)][string]$Name)
+    $s = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $s) { return $null }
+    $id = 0
+    try { $id = [int](Get-CimInstance Win32_Service -Filter "Name='$Name'" -Property ProcessId -OperationTimeoutSec 10 -ErrorAction Stop).ProcessId } catch { }
+    return [pscustomobject]@{ Status = "$($s.Status)"; ProcessId = $id }
+}
+
+function Send-ServiceControl {
+    <# Pide arrancar o parar y vuelve ENSEGUIDA con el codigo de Windows (0 = pedido). #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][ValidateSet('start', 'stop')][string]$Action)
+    $null = & sc.exe $Action $Name 2>&1
+    return $LASTEXITCODE
+}
+
+function Stop-ServiceProcess {
+    <#
+        Ultimo recurso con un servicio atascado: cierra su proceso, SOLO si no lo
+        comparte con otro servicio (un svchost puede alojar varios) que no este en
+        -ShareOk. A esos se les vuelve a arrancar al momento.
+    #>
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][int]$ProcessId, [string[]]$ShareOk = @())
+    if ($ProcessId -le 4) { return $false }
+    try {
+        $same = @(Get-CimInstance Win32_Service -Filter "ProcessId=$ProcessId" -Property Name -OperationTimeoutSec 10 -ErrorAction Stop)
+        $others = @($same | ForEach-Object { $_.Name } | Where-Object { $_ -ne $Name })
+        if ($same.Count -eq $others.Count) { return $false }   # el proceso ya no es el de $Name
+        if (@($others | Where-Object { $ShareOk -notcontains $_ }).Count -gt 0) { return $false }
+        Stop-Process -Id $ProcessId -Force -ErrorAction Stop
+        foreach ($o in $others) {
+            Start-Sleep -Milliseconds 500
+            $x = Set-ServiceState -Name $o -State Running -NoKill
+            Write-Log "    $o compartia proceso: $(if ($x.Ok) { 'levantado de nuevo' } else { "NO volvio a arrancar ($($x.Message))" })" -Level $(if ($x.Ok) { 'INFO' } else { 'ERROR' })
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Set-ServiceState {
+    <#
+        Arranca o para un servicio con limite de tiempo REAL. Start-Service,
+        Stop-Service y Restart-Service esperan sin fin si el servicio se queda en
+        "Deteniendo" o "Iniciando", y con ellos se quedaba colgado el toolkit.
+        Devuelve Ok, Forced (hubo que cerrar su proceso), Stuck y Message.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('Running', 'Stopped')][string]$State,
+        [int]$TimeoutSeconds = 20,
+        [string[]]$ShareOk = @(),
+        [switch]$NoKill
+    )
+    $r = [pscustomobject]@{ Ok = $false; Forced = $false; Stuck = $false; Message = '' }
+    $f = Get-ServiceFact -Name $Name
+    if (-not $f) { $r.Message = 'el servicio no existe'; return $r }
+    $firstId = $f.ProcessId
+    $action = if ($State -eq 'Running') { 'start' } else { 'stop' }
+
+    foreach ($attempt in 1, 2) {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $asked = $false
+        while ($sw.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+            $st = "$((Get-Service -Name $Name -ErrorAction SilentlyContinue).Status)"
+            if ($st -eq $State) { $r.Ok = $true; return $r }
+            # Tras cerrar el proceso, Windows puede haberlo vuelto a levantar limpio.
+            if ($r.Forced -and $State -eq 'Stopped' -and $st -eq 'Running') { $r.Ok = $true; return $r }
+            if (-not $asked -and $st -notlike '*Pending') {
+                $asked = $true
+                $code = Send-ServiceControl -Name $Name -Action $action
+                # 1056 ya en marcha, 1062 ya parado, 1061 ocupado: se decide mirando el estado.
+                if ($code -notin 0, 1056, 1061, 1062) {
+                    $r.Message = switch ($code) { 5 { 'acceso denegado' } 1058 { 'el servicio esta deshabilitado' } default { "Windows devolvio el error $code" } }
+                    return $r
+                }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        $r.Stuck = $true
+        if ($attempt -eq 2 -or $NoKill) { break }
+        $now = Get-ServiceFact -Name $Name
+        $id = if ($now -and $now.ProcessId) { $now.ProcessId } else { $firstId }
+        Write-Log "  ! $Name no responde tras $TimeoutSeconds s: se cierra su proceso" -Level WARN
+        if (-not (Stop-ServiceProcess -Name $Name -ProcessId $id -ShareOk $ShareOk)) { break }
+        $r.Forced = $true
+    }
+    $r.Message = "el servicio se quedo atascado ($((Get-Service -Name $Name -ErrorAction SilentlyContinue).Status))"
+    return $r
+}
+
+function Restart-ServiceSafe {
+    <# Reinicia un servicio y los que dependen de el, sin quedarse esperando para siempre. Mismo resultado que Set-ServiceState. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name, [int]$TimeoutSeconds = 20, [string[]]$ShareOk = @(), [switch]$NoKill)
+
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    $deps = @()
+    if ($svc) { $deps = @($svc.DependentServices | Where-Object { "$($_.Status)" -ne 'Stopped' } | ForEach-Object { $_.Name }) }
+    $forced = $false; $r = $null
+    foreach ($d in $deps) {
+        $x = Set-ServiceState -Name $d -State Stopped -TimeoutSeconds $TimeoutSeconds -NoKill:$NoKill
+        if (-not $x.Ok) { $r = $x; $r.Message = "$d : $($x.Message)"; break }
+    }
+    if (-not $r) {
+        $r = Set-ServiceState -Name $Name -State Stopped -TimeoutSeconds $TimeoutSeconds -ShareOk $ShareOk -NoKill:$NoKill
+        $forced = $r.Forced
+        if ($r.Ok) { $r = Set-ServiceState -Name $Name -State Running -TimeoutSeconds $TimeoutSeconds -ShareOk $ShareOk -NoKill:$NoKill }
+        if ($forced) { $r.Forced = $true }
+    }
+    # Pase lo que pase, se devuelven a su sitio los que estaban en marcha.
+    [array]::Reverse($deps)
+    foreach ($d in $deps) {
+        $x = Set-ServiceState -Name $d -State Running -TimeoutSeconds $TimeoutSeconds -NoKill
+        if (-not $x.Ok) { Write-Log "  ! No volvio a arrancar $d : $($x.Message)" -Level WARN }
+    }
+    return $r
+}
+
 function Test-RebootPendingFlag { return $script:RebootPending }
 
 function Get-ExitCode {
@@ -698,7 +818,7 @@ Export-ModuleMember -Function @(
     'Get-RegValue', 'Set-RegValue', 'Invoke-ToolkitRollback',
     'Add-Result', 'Get-Results', 'Get-MachineInfo', 'Save-Report',
     'Get-ResultSummary', 'Show-Summary', 'Get-ExitCode',
-    'Set-RebootPending', 'Test-RebootPendingFlag',
+    'Set-RebootPending', 'Test-RebootPendingFlag', 'Set-ServiceState', 'Restart-ServiceSafe',
     'Test-MaintenanceWindow', 'Get-ToolkitConfig',
     'Enter-ToolkitInstance', 'Exit-ToolkitInstance',
     'Get-ToolkitVersion', 'Get-ToolkitLogPath', 'Test-ReportOnly',

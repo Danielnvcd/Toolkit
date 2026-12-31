@@ -63,7 +63,8 @@ function Test-LocationState {
             $wmi = Get-CimInstance Win32_Service -Filter "Name='lfsvc'" -ErrorAction Stop
             $state.ServiceStartType = $wmi.StartMode   # Auto | Manual | Disabled
         } catch { }
-        if ($state.ServiceStatus -ne 'Running')  { $state.Issues += 'El servicio lfsvc no esta en ejecucion' }
+        if ($state.ServiceStatus -like '*Pending') { $state.Issues += "El servicio de ubicacion esta atascado ($($state.ServiceStatus)). Pulsa Activar ubicacion; si sigue igual, reinicia el equipo" }
+        elseif ($state.ServiceStatus -ne 'Running') { $state.Issues += 'El servicio lfsvc no esta en ejecucion' }
         if ($state.ServiceStartType -eq 'Disabled') { $state.Issues += 'El servicio lfsvc esta DESHABILITADO' }
     } else {
         $state.Issues += 'El servicio lfsvc no existe en este equipo'
@@ -192,8 +193,9 @@ function Enable-LocationService {
         # Dependencia: sin DeviceAssociationService, lfsvc arranca pero no resuelve posicion.
         $dep = Get-Service -Name 'DeviceAssociationService' -ErrorAction SilentlyContinue
         if ($dep -and $dep.Status -ne 'Running' -and -not (Test-ReportOnly)) {
-            try { Start-Service -Name 'DeviceAssociationService' -ErrorAction Stop; Write-Log '  + DeviceAssociationService arrancado' -Level OK }
-            catch { Write-Log "  ! No se pudo arrancar DeviceAssociationService: $($_.Exception.Message)" -Level WARN }
+            $x = Set-ServiceState -Name 'DeviceAssociationService' -State Running
+            if ($x.Ok) { Write-Log '  + DeviceAssociationService arrancado' -Level OK }
+            else { Write-Log "  ! No se pudo arrancar DeviceAssociationService: $($x.Message)" -Level WARN }
         }
 
         $startMode = $null
@@ -222,15 +224,15 @@ function Enable-LocationService {
             if (Test-ReportOnly) {
                 Write-Log "  ! lfsvc esta $($svc.Status), deberia estar Running -- MODO REPORTE" -Level WARN
                 $changed++
+            } elseif ("$($svc.Status)" -like '*Pending') {
+                # Atascado a medias: lo resuelve el reinicio del final, con la configuracion ya escrita.
+                Write-Log "  ! lfsvc esta a medias ($($svc.Status)): se reiniciara al terminar" -Level WARN
+                $changed++
             } else {
-                try {
-                    Start-Service -Name 'lfsvc' -ErrorAction Stop
-                    Write-Log '  + lfsvc arrancado' -Level OK
-                    $changed++
-                } catch {
-                    Write-Log "  x No se pudo arrancar lfsvc: $($_.Exception.Message)" -Level ERROR
-                    Add-Result -Module 'Location' -Task 'Servicio lfsvc (arranque)' -Status 'FALLO' -Message $_.Exception.Message
-                }
+                $x = Set-ServiceState -Name 'lfsvc' -State Running
+                $changed++   # arranque o no, al terminar se reinicia con todo ya escrito
+                if ($x.Ok) { Write-Log '  + lfsvc arrancado' -Level OK }
+                else { Write-Log "  ! lfsvc no arranca todavia ($($x.Message)): se reintenta al terminar" -Level WARN }
             }
         } else {
             Write-Log '  = lfsvc ya esta en ejecucion' -Level DEBUG
@@ -298,25 +300,23 @@ function Restart-LocationService {
 
     if (Test-ReportOnly) { return $false }
 
-    $svc = Get-Service -Name 'lfsvc' -ErrorAction SilentlyContinue
-    if (-not $svc) { return $false }
+    if (-not (Get-Service -Name 'lfsvc' -ErrorAction SilentlyContinue)) { return $false }
 
-    try {
-        if ($svc.Status -ne 'Stopped') {
-            Stop-Service -Name 'lfsvc' -Force -ErrorAction Stop
-            $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($TimeoutSeconds))
-        }
-        Start-Service -Name 'lfsvc' -ErrorAction Stop
-        $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds($TimeoutSeconds))
-        Write-Log '  + lfsvc reiniciado: la ubicacion queda activa sin reiniciar el equipo' -Level OK
+    # En Windows 11 reciente lfsvc comparte proceso con SENS, que se puede levantar solo.
+    $r = Restart-ServiceSafe -Name 'lfsvc' -TimeoutSeconds $TimeoutSeconds -ShareOk 'SENS'
+    if ($r.Ok) {
+        Write-Log ("  + lfsvc reiniciado{0}: la ubicacion queda activa sin reiniciar el equipo" -f $(if ($r.Forced) { ' (estaba atascado)' } else { '' })) -Level OK
         return $true
-    } catch {
-        Write-Log "  ! No se pudo reiniciar lfsvc en caliente: $($_.Exception.Message)" -Level WARN
-        Write-Log '    La configuracion esta escrita; se aplicara en el proximo arranque.' -Level WARN
-        try { Start-Service -Name 'lfsvc' -ErrorAction SilentlyContinue } catch { }
-        $svc.Refresh()
-        return ($svc.Status -eq 'Running')
     }
+    if (-not $r.Stuck) {
+        Write-Log "  x No se pudo reiniciar el servicio de ubicacion: $($r.Message)" -Level ERROR
+        Add-Result -Module 'Location' -Task 'Servicio lfsvc' -Status 'FALLO' -Message $r.Message
+        return $false
+    }
+    Write-Log "  ! No se pudo levantar el servicio de ubicacion: $($r.Message)" -Level WARN
+    Write-Log '    La configuracion esta guardada. REINICIA EL EQUIPO para que se aplique.' -Level WARN
+    Set-RebootPending
+    return $false
 }
 
 function Set-AllUserLocationConsent {
@@ -416,6 +416,28 @@ function Set-DefaultProfileConsent {
 
 #region ---------- Verificacion real ----------
 
+function Test-LocationResponds {
+    <# $false si el servicio esta a medias o la API no contesta en -TimeoutSeconds. #>
+    param([int]$TimeoutSeconds = 10)
+    if ("$((Get-Service -Name 'lfsvc' -ErrorAction SilentlyContinue).Status)" -like '*Pending') { return $false }
+    $ps = [PowerShell]::Create()
+    $null = $ps.AddScript({
+        [void][Windows.Devices.Geolocation.Geolocator, Windows.Devices.Geolocation, ContentType = WindowsRuntime]
+        "$((New-Object Windows.Devices.Geolocation.Geolocator).LocationStatus)"
+    })
+    $h = $ps.BeginInvoke()
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $h.IsCompleted) {
+        if ($sw.Elapsed.TotalSeconds -gt $TimeoutSeconds) {
+            $null = $ps.BeginStop($null, $null)   # sin Dispose: esperaria al hilo bloqueado
+            return $false
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    $ps.Dispose()
+    return $true   # contesto, aunque sea con un error: eso lo explica Test-LocationApi
+}
+
 function Test-LocationApi {
     <#
         Verificacion REAL: pregunta a la API de geolocalizacion de Windows.
@@ -431,6 +453,15 @@ function Test-LocationApi {
         Position       = $null
         Accuracy       = $null
         Error          = $null
+    }
+
+    # Con el servicio atascado, preguntar a la API bloquea a quien pregunta. Se prueba
+    # antes en un hilo aparte y con limite.
+    if (-not (Test-LocationResponds)) {
+        $result.LocationStatus = 'NoResponde'
+        $result.Error = 'El servicio de ubicacion no responde'
+        Write-Log '  x El servicio de ubicacion no responde (atascado)' -Level ERROR
+        return [pscustomobject]$result
     }
 
     try {
@@ -775,7 +806,9 @@ function Test-CheckInReadiness {
     # 4. Posicion real
     Write-Log '4/6  Posicion real desde la API de Windows (hasta 20 s)' -Level INFO
     $api = Test-LocationApi -GetPosition -MaxAccuracyMeters $MaxAccuracyMeters
-    if (-not $api.ApiAvailable) {
+    if ($api.LocationStatus -eq 'NoResponde') {
+        $issues += 'El servicio de ubicacion no responde: pulsa Activar ubicacion para reiniciarlo'
+    } elseif (-not $api.ApiAvailable) {
         $warns += 'No se pudo consultar la API de ubicacion (WinRT no disponible en esta sesion)'
     } elseif ($api.LocationStatus -in @('Disabled', 'NotAvailable')) {
         $issues += "La API de ubicacion esta en estado $($api.LocationStatus): el navegador no recibira posicion"
